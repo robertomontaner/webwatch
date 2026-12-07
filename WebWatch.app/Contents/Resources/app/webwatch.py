@@ -1129,6 +1129,12 @@ class Handler(BaseHTTPRequestHandler):
                 open_path(SHOTS_DIR / Path(b["name"]).name)
             elif what == "url" and urlparse(b.get("url", "")).scheme in ("http", "https"):
                 open_path(b["url"])
+            elif what == "preview" and urlparse(b.get("url", "")).scheme in ("http", "https"):
+                if PREVIEW is None:  # panel abierto en el navegador: se abre allí
+                    open_path(b["url"])
+                    return {"ok": True, "preview": False}
+                PREVIEW(b["url"])
+                return {"ok": True, "preview": True}
             else:
                 raise ValueError("No se puede abrir")
             return {"ok": True}
@@ -1174,6 +1180,7 @@ def cmd_ui(_):
     webbrowser.open(f"http://127.0.0.1:{PORT}/")
 
 
+PREVIEW = None  # la app de Mac pone aquí su ventana de vista previa
 RADAR_RUN = {"on": False}
 ICONS_DIR = DATA / "icons"
 

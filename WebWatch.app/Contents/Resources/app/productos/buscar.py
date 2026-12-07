@@ -2,11 +2,12 @@
 
 No es el radar (que descubre solo lo que está caliente), sino una búsqueda a demanda: «aspirador portátil» →
 qué chollos hay o hubo de eso en España, Alemania y Reino Unido. Para las webs de fuera la búsqueda se traduce con
-un diccionario corto de palabras de producto (editable en radar.yaml → search.dictionary) y el texto traducido se
-puede corregir a mano en el panel.
+el traductor de macOS sin conexión (nucleo.traduccion); si no está disponible, con un diccionario corto de palabras
+de producto (editable en radar.yaml → search.dictionary). El texto traducido se puede corregir a mano en el panel.
 """
 from urllib.parse import quote_plus, urlparse
 
+from nucleo import traduccion
 from nucleo.base import now
 
 from . import chollometro, fx, pepper
@@ -33,6 +34,7 @@ DICTIONARY = {
     "taladro": ("akkuschrauber", "drill"), "herramientas": ("werkzeug", "tools"),
 }
 SITE_LANG = {"mydealz": 0, "hotukdeals": 1}
+LANG_CODE = {0: "de", 1: "en"}
 CURRENCY = {"GB": "GBP"}
 
 
@@ -57,20 +59,42 @@ def translate(query, lang, extra=None):
     return " ".join(out)
 
 
-def queries(query, cfg):
+def relevant(results, q):
+    """Si la web no encuentra la palabra, a veces devuelve otros chollos: se quitan los que no contienen ninguna
+    palabra de la búsqueda (de 4 letras o más; «fritteuse» vale para «Heißluftfritteuse»)."""
+    toks = [t for t in chollometro._fold(q).replace(",", " ").split() if len(t) >= 4]
+    if not toks:
+        return results, 0
+    keep = [x for x in results if any(t in chollometro._fold(x.get("title")) for t in toks)]
+    return keep, len(results) - len(keep)
+
+
+def queries(query, cfg, native=True):
+    """Texto de búsqueda para cada web y cómo se tradujo: {site: (texto, «macos» | «diccionario» | «original»)}.
+    Si el traductor de macOS existe pero falta el idioma, la segunda parte es «diccionario:sin_descargar»."""
     sites = (cfg.get("pepper") or {}).get("sites") or {}
     extra = (cfg.get("search") or {}).get("dictionary") or {}
     out = {}
     for site in sites:
-        out[site] = translate(query, SITE_LANG[site], extra) if site in SITE_LANG else query.strip()
+        if site not in SITE_LANG:
+            out[site] = (query.strip(), "original")
+            continue
+        lang = SITE_LANG[site]
+        txt, st = traduccion.translate(query, "es", LANG_CODE[lang]) if native else (None, "no_disponible")
+        if txt:
+            out[site] = (txt, "macos")
+        else:
+            out[site] = (translate(query, lang, extra), "diccionario" + (":sin_descargar" if st == "sin_descargar" else ""))
     return out
 
 
-def search(polite, cfg, query, overrides=None, table=None, log=print):
-    """Busca en cada web. Devuelve {site: {"query", "results" | "error"}}. overrides = textos corregidos a mano."""
+def search(polite, cfg, query, overrides=None, table=None, log=print, auto=None):
+    """Busca en cada web. Devuelve {site: {"query", "results" | "error"}}. overrides = textos corregidos a mano;
+    auto = resultado de queries() si ya se calculó."""
     from nucleo.fetch import Blocked
     sites = (cfg.get("pepper") or {}).get("sites") or {}
-    qs = {**queries(query, cfg), **{k: v for k, v in (overrides or {}).items() if v and k in sites}}
+    auto = auto if auto is not None else queries(query, cfg)
+    qs = {**{k: v[0] for k, v in auto.items()}, **{k: v for k, v in (overrides or {}).items() if v and k in sites}}
     out = {}
     for site, q in qs.items():
         sc = sites[site]
@@ -87,12 +111,13 @@ def search(polite, cfg, query, overrides=None, table=None, log=print):
             continue
         cur = CURRENCY.get(sc.get("country"), "EUR")
         res = chollometro.parse_cards(r.text, sc["base"], sc.get("deal_path", "/deals/"), sc.get("image_host"))
+        res, dropped = relevant(res, q)
         for x in res:
             x["source"], x["currency"] = site, cur
             x["price_eur"] = fx.to_eur(x["price"], cur, table) if x["price"] else None
             x["amazon"] = pepper.merchant_ok(x["merchant"], ["amazon"]) or "amazon" in (x["link_host"] or "")
             x["category"] = category_for(sc.get("category_map"), cfg.get("categories"), x["group"], x["title"])
-        out[site] = {"query": q, "results": res}
+        out[site] = {"query": q, "results": res, "dropped": dropped}
         log(f"[{now()}] Buscador · {site} «{q}»: {len(res)}")
     return out
 

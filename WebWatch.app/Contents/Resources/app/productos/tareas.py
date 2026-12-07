@@ -177,10 +177,14 @@ def search(query, overrides=None, log=print):
     for s in paused:
         sites.pop(s)
     cfg["pepper"] = dict(cfg.get("pepper") or {}, sites=sites)
-    out = buscar.search(_search_client(cfg), cfg, query, overrides, fx.rates(cfg.get("fx_fallback")), log)
+    auto = buscar.queries(query, cfg)
+    out = buscar.search(_search_client(cfg), cfg, query, overrides, fx.rates(cfg.get("fx_fallback")), log, auto)
     for s in paused:
         out[s] = {"query": "", "error": "en pausa hasta mañana (la web bloqueó)"}
-    return {"query": query, "sites": out, "suggested": buscar.queries(query, cfg)}
+    for s, (txt, how) in auto.items():
+        if s in out:
+            out[s]["auto"], out[s]["how"] = txt, how
+    return {"query": query, "sites": out, "translate_help": buscar.traduccion.HELP}
 
 
 def add_from_search(site, item):

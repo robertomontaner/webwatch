@@ -21,8 +21,8 @@ import webwatch as ww  # noqa: E402
 import objc  # noqa: E402
 from AppKit import (  # noqa: E402
     NSApplication, NSApplicationActivationPolicyAccessory, NSApplicationActivationPolicyRegular,
-    NSBackingStoreBuffered, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSVariableStatusItemLength, NSWindow,
-    NSWorkspace,
+    NSBackingStoreBuffered, NSButton, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSTextField, NSVariableStatusItemLength,
+    NSView, NSWindow, NSWorkspace,
 )
 from Foundation import NSBundle, NSMakeRect, NSMakeSize, NSObject, NSTimer, NSURL, NSURLRequest  # noqa: E402
 from PyObjCTools import AppHelper  # noqa: E402
@@ -71,6 +71,126 @@ def start_server():
         time.sleep(0.1)
 
 
+SAFARI_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) "
+             "Version/17.0 Safari/605.1.15")
+
+
+class Preview(NSObject):
+    """Vista previa: una hoja encima de la ventana del panel con la página (chollo, Amazon…).
+    Las webs de chollos no dejan meterse en un iframe; en una vista web propia sí se ven."""
+
+    def init(self):
+        self = objc.super(Preview, self).init()
+        self.sheet = None
+        self.web = None
+        self.label = None
+        self.url = None
+        self.parent = None
+        return self
+
+    @objc.python_method
+    def build(self, w, h):
+        S = NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
+            NSMakeRect(0, 0, w, h), 1 | 8, NSBackingStoreBuffered, False)
+        S.setReleasedWhenClosed_(False)
+        S.setTitle_("Vista previa")
+        cv = S.contentView()
+        bar = NSView.alloc().initWithFrame_(NSMakeRect(0, h - 44, w, 44))
+        bar.setAutoresizingMask_(2 | 8)  # ancho variable, pegada arriba
+        x = w - 12
+        for title, action, key in (("Cerrar", "close:", "\x1b"), ("Abrir en el navegador", "openBrowser:", "")):
+            b = NSButton.buttonWithTitle_target_action_(title, self, action)
+            b.sizeToFit()
+            bw = b.frame().size.width
+            x -= bw
+            b.setFrame_(NSMakeRect(x, 8, bw, 28))
+            b.setAutoresizingMask_(1)  # pegado a la derecha
+            if key:
+                b.setKeyEquivalent_(key)
+            bar.addSubview_(b)
+            x -= 8
+        back = NSButton.buttonWithTitle_target_action_("◀", self, "goBack:")
+        back.setFrame_(NSMakeRect(10, 8, 36, 28))
+        bar.addSubview_(back)
+        self.label = NSTextField.labelWithString_("")
+        self.label.setFrame_(NSMakeRect(54, 13, x - 62, 18))
+        self.label.setAutoresizingMask_(2)
+        self.label.setLineBreakMode_(4)  # «…» al final
+        bar.addSubview_(self.label)
+        cv.addSubview_(bar)
+        conf = WKWebViewConfiguration.alloc().init()
+        self.web = WKWebView.alloc().initWithFrame_configuration_(NSMakeRect(0, 0, w, h - 44), conf)
+        self.web.setAutoresizingMask_(2 | 16)
+        self.web.setCustomUserAgent_(SAFARI_UA)
+        self.web.setNavigationDelegate_(self)
+        self.web.setUIDelegate_(self)
+        cv.addSubview_(self.web)
+        self.sheet = S
+
+    @objc.python_method
+    def show(self, url, parent):
+        """parent: ventana del panel (si está visible, la vista previa sale como hoja encima)."""
+        self.url = url
+        if parent is not None and parent.isVisible():
+            f = parent.frame().size
+            w, h = max(700, f.width - 80), max(500, f.height - 70)
+        else:
+            w, h = 1150, 780
+        if self.sheet is None:
+            self.build(w, h)
+        else:
+            self.sheet.setContentSize_(NSMakeSize(w, h))
+        self.label.setStringValue_(url)
+        self.web.loadRequest_(NSURLRequest.requestWithURL_(NSURL.URLWithString_(url)))
+        if self.sheet.isVisible():
+            return
+        self.parent = parent if parent is not None and parent.isVisible() else None
+        if self.parent is not None:
+            self.parent.beginSheet_completionHandler_(self.sheet, None)
+        else:
+            self.sheet.center()
+            self.sheet.makeKeyAndOrderFront_(None)
+        app().activateIgnoringOtherApps_(True)
+
+    def close_(self, sender):
+        if self.sheet is None:
+            return
+        if self.parent is not None:
+            self.parent.endSheet_(self.sheet)
+        self.sheet.orderOut_(None)
+        self.parent = None
+        self.web.loadHTMLString_baseURL_("", None)  # para que no siga sonando ni cargando
+
+    def openBrowser_(self, sender):
+        cur = self.web.URL() if self.web is not None else None
+        url = cur.absoluteString() if cur is not None else self.url
+        if url:
+            NSWorkspace.sharedWorkspace().openURL_(NSURL.URLWithString_(url))
+        self.close_(sender)
+
+    def goBack_(self, sender):
+        if self.web is not None and self.web.canGoBack():
+            self.web.goBack()
+
+    def webView_didFinishNavigation_(self, web, nav):
+        t, u = web.title(), web.URL()
+        host = u.host() if u is not None else ""
+        self.label.setStringValue_(f"{host} · {t}" if t else host or "")
+
+    def webView_didFailProvisionalNavigation_withError_(self, web, nav, err):
+        print("Vista previa: no carga:", err.localizedDescription(), flush=True)
+        self.label.setStringValue_(f"No se ha podido cargar: {err.localizedDescription()}")
+
+    def webView_didFailNavigation_withError_(self, web, nav, err):
+        print("Vista previa: error:", err.localizedDescription(), flush=True)
+
+    def webView_createWebViewWithConfiguration_forNavigationAction_windowFeatures_(self, web, conf, action, feats):
+        # los enlaces que abren pestaña nueva se cargan en la misma vista previa
+        if action.request() is not None:
+            web.loadRequest_(action.request())
+        return None
+
+
 class AppDelegate(NSObject):
 
     # ------------------------------------------------------------ ciclo de vida
@@ -79,6 +199,8 @@ class AppDelegate(NSObject):
         self.web = None
         self.running = False
         self.unseen = 0
+        self.preview = Preview.alloc().init()
+        ww.PREVIEW = lambda url: AppHelper.callAfter(self.open_preview, url)
         start_server()
         icon = NSImage.alloc().initWithContentsOfFile_(str(ww.BASE / "icon.icns"))
         if icon is not None:
@@ -192,6 +314,12 @@ class AppDelegate(NSObject):
             it.setRepresentedObject_(obj)
         it.setEnabled_(enabled)
         return it
+
+    @objc.python_method
+    def open_preview(self, url):
+        if self.win is None or not self.win.isVisible():
+            self.show()
+        self.preview.show(url, self.win)
 
     @objc.python_method
     def js(self, code):

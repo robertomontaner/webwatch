@@ -61,6 +61,7 @@ main{overflow:auto;min-width:0}
 .sbox .as{display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;align-items:center;font-size:12px;color:var(--mut)}
 .sbox .as label{display:flex;gap:6px;align-items:center}.sbox .as img{width:14px;height:14px;border-radius:3px}
 .sbox .as input{font:inherit;font-size:12px;padding:4px 8px;border:1px solid var(--line);border-radius:7px;background:var(--bg);color:var(--tx);width:170px}
+.amzs{display:inline-flex;gap:6px;flex-wrap:wrap;margin-left:2px}.amz{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:0 6px;font-size:11.5px;text-decoration:none;color:var(--tx);white-space:nowrap}.amz:hover{border-color:var(--acc);color:var(--acc)}
 .rtbl .was{font-size:11.5px;color:var(--mut);text-decoration:line-through}.rtbl .off{font-size:11.5px;color:var(--ok);font-weight:600}
 .esb.exp{background:var(--chip);color:var(--mut)}
 .top{display:flex;align-items:center;gap:12px;margin-bottom:18px}
@@ -542,6 +543,10 @@ function esHtml(c){if(!c.es_status)return '<span class="esb nc" title="Aún no s
   if(c.es_status==='activo'&&act)det=`<div class="sub">${money(act.price)} · ${Math.round(act.temperature||0)}°</div>`;
   const link=(act||m||{}).url;
   return `<span class="esb ${c.es_status}" title="${esc(tip)}">${t}</span>${det}${link?`<a href="#" class="sub" data-ext="${esc(link)}">ver en Chollometro ↗</a>`:''}`}
+function amzLinks(c){if(!c.asin)return'';
+  const shops=c.shops.filter(x=>x!=='amazon.es'&&/^amazon\./.test(x));
+  const l=(host,tip)=>`<a href="#" class="amz" data-ext="https://www.${esc(host)}/dp/${esc(c.asin)}" title="${esc(tip)}">${SHOPF[host]||''} ${esc(host)} ↗</a>`;
+  return '<span class="amzs">'+shops.map(x=>l(x,'La oferta original, en '+x)).join('')+l('amazon.es',c.asin_verified?'El mismo producto en amazon.es':'El mismo ASIN en amazon.es: compruébalo, a veces no está o es otra variante')+(c.asin_verified?'':'<span class="sub" title="Visto solo en otra Amazon"> ?</span>')+'</span>'}
 function rowHtml(c){
   const img=c.image_url?`<img class="ph" src="${esc(c.image_url)}" loading="lazy" alt="" onerror="this.outerHTML='<div class=&quot;ph none&quot;>🏷️</div>'">`:'<div class="ph none">🏷️</div>';
   const seen=c.price_eur!=null?`<div class="pz">${money(c.price_eur)}</div><div class="sub">en ${esc(SRC[c.price_source]||'')}${c.currency&&c.currency!=='EUR'?' ('+money(c.price_seen,c.currency)+')':''}</div>`:'—';
@@ -551,7 +556,7 @@ function rowHtml(c){
   const btns=c.status==='candidato'?`<button class="btn p sm" data-cand="vigilar" data-id="${c.id}" title="Pasa a Vigilando: te aviso cuando llegue al objetivo o a su mínimo en amazon.es">Vigilar</button><button class="btn sm" data-cand="descartar" data-id="${c.id}" title="Lo quito de la lista. Si vuelve a salir en otro chollo, reaparece.">Ahora no</button><button class="btn ghost sm" data-cand="no_vigilar" data-id="${c.id}" title="No vuelve a aparecer nunca, aunque salga en más chollos">Nunca</button>`
     :c.status!=='no_vigilar'?`<button class="btn sm" data-cand="recuperar" data-id="${c.id}">Recuperar</button>`:`<span class="chip">nunca</span> <button class="btn ghost sm" data-cand="recuperar" data-id="${c.id}">Recuperar</button>`;
   return `<tr><td>${img}</td><td class="pc"><div class="pt" title="${esc(c.title)}">${esc(c.title)}</div>
-    <div class="sub">${meth} ${c.category?esc(CAT[c.category]||c.category)+' · ':''}${c.url_es?`<a href="#" data-ext="${esc(c.url_es)}" title="${c.asin_verified?'Visto en amazon.es':'Visto en otra Amazon: se comprueba en amazon.es al vigilarlo'}">amazon.es/dp/${esc(c.asin)}${c.asin_verified?'':' ?'}</a>`:''}${c.shops.length?' · de '+c.shops.map(x=>(SHOPF[x]||'')+' '+esc(x)).join(', '):''}</div></td>
+    <div class="sub">${meth} ${c.category?esc(CAT[c.category]||c.category)+' · ':''}${amzLinks(c)}</div></td>
     <td>${srcHtml(c)}</td><td>${tempHtml(c)}</td><td class="ec">${esHtml(c)}</td><td class="num pr">${seen}${tgt}</td><td><div class="racts">${btns}</div></td></tr>`}
 function renderCands(q){const R=S.radar||{},list=(pview==='cand'?R.candidates:R.discarded)||[];
   const L=$('#list');
@@ -579,7 +584,7 @@ function sRow(x,i){const R=S.radar||{},hot=x.temperature>=((R.min_temp||{})[x.so
   const img=x.image_url?`<img class="ph" src="${esc(x.image_url)}" loading="lazy" alt="" onerror="this.outerHTML='<div class=&quot;ph none&quot;>🏷️</div>'">`:'<div class="ph none">🏷️</div>';
   const price=x.price_eur!=null?`<div class="pz">${money(x.price_eur)}</div>${x.currency!=='EUR'?`<div class="sub">${money(x.price,x.currency)}</div>`:''}${x.next_best_price&&off>0?`<div><span class="was">${money(x.next_best_price,x.currency)}</span> <span class="off">−${off}%</span></div>`:''}`:'—';
   const act=x.amazon?(x._added?'<span class="chip">✓ en candidatos</span>':`<button class="btn p sm" data-sadd="${i}" title="Lo añade a Candidatos: busco su ASIN y lo comparo con Chollometro">Añadir</button>`):'<span class="sub" title="De momento solo se vigilan productos de Amazon">solo Amazon</span>';
-  return `<tr><td>${img}</td><td class="pc"><div class="pt" title="${esc(x.title)}">${esc(x.title)}</div><div class="sub">${esc(x.merchant||'')}${x.published_at?' · '+esc(x.published_at.slice(0,10)):''}${x.url?` · <a href="#" data-ext="${esc(x.url)}">ver chollo ↗</a>`:''}</div></td>
+  return `<tr><td>${img}</td><td class="pc"><div class="pt" title="${esc(x.title)}">${esc(x.title)}</div><div class="sub">${esc(x.merchant||'')}${x.published_at?' · '+esc(x.published_at.slice(0,10)):''}${x.url?` · <a href="#" data-ext="${esc(x.url)}">ver chollo ↗</a>`:''}${x.amazon&&(S.radar.sites||{})[x.source]?` <a href="#" class="amz" data-ext="${esc((S.radar.sites[x.source]).replace(/\/$/,''))}/visit/threadmain/${esc(x.thread_id)}" title="Abre la tienda de la oferta (a través de ${esc(SRC[x.source]||x.source)})">${esc((x.link_host||'amazon').replace(/^www\./,''))} ↗</a>`:''}</div></td>
     <td><div class="src">${logo(x.source)}${FLAG[x.source]||''} ${esc(SRC[x.source]||x.source)}</div></td>
     <td><span class="tp ${hot?'hot':''}">${x.temperature!=null?Math.round(x.temperature)+'°':'—'}</span></td>
     <td>${x.expired?'<span class="esb exp">Caducado</span>':'<span class="esb activo">🔥 Activo</span>'}</td>
@@ -599,11 +604,17 @@ function renderSearch(){const L=$('#list');
   if(SRbusy){R.innerHTML='<div class="empty"><span class="spin"></span> Buscando en las tres webs…</div>';return}
   if(!SR){R.innerHTML='';return}
   const errs=Object.entries(SR.sites).filter(([k,v])=>v.error).map(([k,v])=>`<div class="banner warn">${logo(k)} ${esc(SRC[k]||k)}: ${esc(v.error)}</div>`).join('');
+  const none=Object.entries(SR.sites).filter(([k,v])=>v.results&&!v.results.length).map(([k,v])=>`<div class="banner warn">${logo(k)} ${esc(SRC[k]||k)}: nada con «${esc(v.query)}»${v.dropped?` (devolvió ${v.dropped} chollos que no tienen que ver)`:''}. Prueba otra palabra en su casilla de arriba.</div>`).join('');
   const ws=sSort(all.filter(x=>spass(x)));
   const bar=`<div class="rbar"><b>${ws.length} resultados</b><span class="sub">· ${Object.entries(SR.sites).filter(([k,v])=>v.results).map(([k,v])=>esc(SRC[k]||k)+' '+v.results.length).join(' · ')}</span><div class="grow"></div><label class="sub">Ordenar por <select data-ssort>${Object.entries(SSORTS).map(([k,t])=>`<option value="${k}" ${k===SSORT?'selected':''}>${t}</option>`).join('')}</select></label></div>`;
   const tbl=ws.length?`<div class="rtbl"><table><thead><tr><th></th><th>Chollo</th><th>Web</th><th>Temperatura</th><th>Estado</th><th class="num">Precio</th><th></th></tr></thead><tbody>${ws.map(x=>sRow(x,all.indexOf(x))).join('')}</tbody></table></div>`:'<div class="empty">Nada coincide con los filtros</div>';
-  R.innerHTML=errs+(all.length?`<div class="rlay">${sFilters(all)}<div>${bar}${tbl}</div></div>`:'<div class="empty">No hay chollos con esa búsqueda. Prueba con menos palabras o corrige la traducción.</div>')}
-function sAsHtml(){if(!SR)return'';return Object.keys(SR.sites).map(k=>`<label>${logo(k)} ${FLAG[k]||''} <input data-sas="${esc(k)}" value="${esc(SR.sites[k].query||'')}"></label>`).join('')}
+  R.innerHTML=errs+none+(all.length?`<div class="rlay">${sFilters(all)}<div>${bar}${tbl}</div></div>`:'<div class="empty">No hay chollos con esa búsqueda. Prueba con menos palabras o corrige la traducción.</div>')}
+const HOW={macos:['🍎','Traducido con el traductor de macOS, sin conexión'],diccionario:['📖','Traducido con el diccionario de WebWatch (el traductor de macOS no está disponible)'],original:['','']};
+function sAsHtml(){if(!SR)return'';const miss=[];
+  const h=Object.keys(SR.sites).map(k=>{const v=SR.sites[k],how=(v.how||'').split(':'),[ic,tip]=HOW[how[0]]||['',''];
+    if(how[1]==='sin_descargar')miss.push(k==='mydealz'?'alemán':'inglés');
+    return `<label>${logo(k)} ${FLAG[k]||''} <input data-sas="${esc(k)}" value="${esc(v.query||'')}"><span title="${esc(tip)}">${ic}</span></label>`}).join('');
+  return h+(miss.length?`<span class="chip warn" title="${esc(SR.translate_help||'')}">Para traducir mejor, descarga ${miss.join(' y ')} en ${esc(SR.translate_help||'Ajustes')}</span>`:'')}
 function doSearch(){const q=$('#sq').value.trim();if(q.length<2)return toast('Escribe qué quieres buscar',true);
   const ov={};if(SR&&SR.query===q)$$('[data-sas]').forEach(i=>ov[i.dataset.sas]=i.value.trim());
   SRbusy=true;renderSearch();
@@ -746,7 +757,7 @@ document.addEventListener('click',e=>{
   if(el=t.closest('[data-radar-run]')){el.disabled=true;return api('/api/radar/run',{}).then(()=>{toast('Buscando chollos… tarda un minuto');S.radar.running=true;renderWebs();setTimeout(load,4000)}).catch(x=>toast(x.message,true))}
   if(el=t.closest('[data-cand]')){const a=el.dataset.cand;el.disabled=true;
     return api('/api/product/act',{id:+el.dataset.id,action:a}).then(()=>{toast({vigilar:'Vigilando: lo verás en «Vigilando»',descartar:'Descartado',no_vigilar:'No volverá a aparecer',recuperar:'De vuelta en candidatos'}[a]);lastTag=null;load()}).catch(x=>{el.disabled=false;toast(x.message,true)})}
-  if(el=t.closest('[data-ext]')){e.preventDefault();return api('/api/open',{what:'url',url:el.dataset.ext}).catch(x=>toast(x.message,true))}
+  if(el=t.closest('[data-ext]')){e.preventDefault();return api('/api/open',{what:'preview',url:el.dataset.ext}).catch(x=>toast(x.message,true))}
   if(t.closest('[data-auto-on]'))return api('/api/auto',{on:true}).then(()=>{toast('Revisión automática activada');filled=false;load()}).catch(x=>toast(x.message,true));
 });
 

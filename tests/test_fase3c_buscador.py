@@ -4,6 +4,25 @@ import pytest
 from test_fase3_pepper import db, radar  # noqa: F401  (fixture)
 
 
+@pytest.fixture(autouse=True)
+def sin_traductor_macos(monkeypatch):
+    """En los tests no se usa el traductor del sistema (depende de los idiomas descargados en cada Mac)."""
+    from nucleo import traduccion
+    monkeypatch.setattr(traduccion, "translate", lambda text, src, dst, timeout=20: (None, "no_disponible"))
+
+
+def test_traductor_macos_primero_y_diccionario_de_respaldo(ww, monkeypatch):
+    from nucleo import traduccion
+    from productos import buscar
+    cfg = {"pepper": {"sites": {"mydealz": {}, "hotukdeals": {}, "chollometro": {}}}}
+    fake = {"de": ("Tragbarer Staubsauger", "ok"), "en": (None, "sin_descargar")}
+    monkeypatch.setattr(traduccion, "translate", lambda text, src, dst, timeout=20: fake[dst])
+    q = buscar.queries("aspirador portátil", cfg)
+    assert q["mydealz"] == ("Tragbarer Staubsauger", "macos")
+    assert q["hotukdeals"] == ("vacuum cordless", "diccionario:sin_descargar")  # falta el inglés: diccionario
+    assert q["chollometro"] == ("aspirador portátil", "original")
+
+
 def test_traduccion_de_la_busqueda(ww):
     from productos.buscar import translate
     assert translate("aspirador portátil", 0) == "staubsauger akku"
@@ -50,3 +69,11 @@ def test_la_foto_que_llega_tarde_pasa_al_producto(radar, data, ww):  # noqa: F81
         c.execute("UPDATE sightings SET image_url = 'https://static.mydealz.de/x.jpg' WHERE product_id = ?", (pid,))
         pepper.fill_images(c)
     assert db(data).execute("SELECT image_url FROM products WHERE id = ?", (pid,)).fetchone()[0].endswith("x.jpg")
+
+
+def test_quita_resultados_que_no_tienen_que_ver(ww):
+    from productos.buscar import relevant
+    res = [{"title": "COSORI Heißluftfritteuse 5,5 L"}, {"title": "Zalando Geschenkkarte"}, {"title": "Air Fryer Ninja"}]
+    keep, dropped = relevant(res, "Luftfritteuse")
+    assert [x["title"] for x in keep] == ["COSORI Heißluftfritteuse 5,5 L"] and dropped == 2
+    assert relevant(res, "tv")[1] == 0  # sin palabras largas no se filtra
