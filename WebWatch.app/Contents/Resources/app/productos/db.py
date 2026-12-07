@@ -58,6 +58,68 @@ MIGRATIONS = [
     );
     CREATE INDEX prices_listing_time ON prices(listing_id, captured_at);
     """,
+    # 2 · radar: chollos vistos en Pepper, salud de las fuentes, tareas programadas y respuestas
+    """
+    ALTER TABLE products ADD COLUMN target_source TEXT;      -- manual, chollometro, mydealz, hotukdeals
+    ALTER TABLE products ADD COLUMN asin_verified INTEGER;   -- 1 si se vio en amazon.es
+    UPDATE products SET target_source = 'manual' WHERE target_price IS NOT NULL;
+
+    CREATE TABLE sightings (
+        id INTEGER PRIMARY KEY,
+        product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+        source TEXT NOT NULL,                  -- mydealz, hotukdeals, chollometro, amazon_movers…
+        external_id TEXT NOT NULL,
+        title TEXT,
+        url TEXT,
+        merchant TEXT,
+        category_raw TEXT,
+        category TEXT,
+        temperature REAL,                      -- grados actuales
+        temperature_max REAL,
+        rank INTEGER,
+        price_seen REAL,
+        currency TEXT,
+        price_eur REAL,
+        country TEXT,
+        shop_url TEXT,                         -- enlace real a la tienda (tras la redirección de Pepper)
+        asin TEXT,
+        resolved INTEGER NOT NULL DEFAULT 0,   -- 1: ya se buscó el enlace a la tienda
+        posted_at TEXT,
+        first_seen_at TEXT NOT NULL,
+        seen_at TEXT NOT NULL,
+        refreshed_at TEXT,
+        raw_json TEXT,
+        UNIQUE (source, external_id)
+    );
+    CREATE INDEX sightings_product ON sightings(product_id);
+    CREATE INDEX sightings_asin ON sightings(asin);
+
+    CREATE TABLE source_health (
+        source TEXT PRIMARY KEY,
+        last_run_at TEXT,
+        items_found INTEGER,
+        ok INTEGER,
+        error_message TEXT,
+        fails INTEGER NOT NULL DEFAULT 0,
+        paused_until TEXT
+    );
+
+    CREATE TABLE jobs (
+        name TEXT PRIMARY KEY,
+        last_run_at TEXT,
+        next_run_at TEXT,
+        last_ok INTEGER,
+        last_error TEXT
+    );
+
+    CREATE TABLE feedback (
+        id INTEGER PRIMARY KEY,
+        product_id INTEGER REFERENCES products(id) ON DELETE CASCADE,
+        alert_id INTEGER,
+        action TEXT NOT NULL CHECK (action IN ('publicado', 'descartado', 'no_vigilar', 'vigilar')),
+        created_at TEXT NOT NULL
+    );
+    """,
 ]
 
 
@@ -93,5 +155,17 @@ def session():
     try:
         with con:
             yield con
+    finally:
+        con.close()
+
+
+@contextmanager
+def autocommit():
+    """Conexión en la que cada sentencia se guarda al momento: para tareas que alternan red y escrituras
+    (así no bloquean la base de datos mientras esperan a una web)."""
+    con = connect()
+    con.isolation_level = None
+    try:
+        yield con
     finally:
         con.close()

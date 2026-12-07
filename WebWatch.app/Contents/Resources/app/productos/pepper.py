@@ -1,0 +1,209 @@
+"""Fuente Pepper (mydealz, hotukdeals, Chollometro): lee los chollos «hot» por RSS, los guarda como sightings
+y enlaza los de Amazon con su ASIN (creando el producto como «candidato»).
+
+Para llegar a la tienda basta con una petición a Pepper (/visit/threadmain/<id> responde 302 con la URL de
+la tienda dentro): no se pide nada a Amazon.
+"""
+import html as htmlmod
+import json
+import re
+import xml.etree.ElementTree as ET
+from email.utils import parsedate_to_datetime
+from urllib.parse import parse_qs, urlparse
+
+from nucleo.base import guess_currency, now, parse_price, store_of
+from productos import fx
+from productos.ajustes import category_for
+from productos.catalogo import ASIN_RX
+
+TEMP_RX = re.compile(r"^\s*(-?\d+(?:[.,]\d+)?)\s*°\s*-\s*")
+ID_RX = re.compile(r"-(\d+)/?$")
+
+
+def _local(tag):
+    return tag.rsplit("}", 1)[-1]
+
+
+def parse_feed(xml_text):
+    """Chollos del RSS: external_id, title, temperature, merchant, price, currency, category_raw, url, posted_at."""
+    root = ET.fromstring(xml_text.encode("utf-8") if isinstance(xml_text, str) else xml_text)
+    out = []
+    for item in root.iter("item"):
+        d = {"merchant": None, "price_raw": None, "category_raw": None, "title": "", "url": "", "posted_at": None}
+        for ch in item:
+            tag = _local(ch.tag)
+            if tag == "title":
+                d["title"] = (ch.text or "").strip()
+            elif tag == "link":
+                d["url"] = (ch.text or "").strip()
+            elif tag == "category":
+                d["category_raw"] = (ch.text or "").strip() or None
+            elif tag == "merchant":
+                d["merchant"] = ch.get("name")
+                d["price_raw"] = ch.get("price")
+            elif tag == "pubDate" and ch.text:
+                try:
+                    d["posted_at"] = parsedate_to_datetime(ch.text).astimezone().strftime("%Y-%m-%d %H:%M:%S")
+                except (TypeError, ValueError):
+                    pass
+        m = ID_RX.search(d["url"])
+        if not m:
+            continue
+        d["external_id"] = m.group(1)
+        t = TEMP_RX.match(d["title"])
+        d["temperature"] = float(t.group(1).replace(",", ".")) if t else None
+        d["title"] = TEMP_RX.sub("", d["title"]).strip()
+        d["price"] = parse_price(d["price_raw"]) if d["price_raw"] else None
+        d["currency"] = guess_currency(d["price_raw"] or "") if d["price"] is not None else None
+        out.append(d)
+    return out
+
+
+def shop_url_from_redirect(location):
+    """De la redirección de Pepper (…/redirect?url=https%3A%2F%2Fwww.amazon.es%2Fdp%2F…) saca la URL de la tienda."""
+    if not location:
+        return None
+    q = parse_qs(urlparse(location).query)
+    if q.get("url"):
+        return q["url"][0]
+    host = urlparse(location).netloc
+    return location if host and not any(p in host for p in ("mydealz", "hotukdeals", "chollometro", "pepper")) else None
+
+
+def asin_from_url(url):
+    if store_of(url or "") != "amazon":
+        return None
+    m = ASIN_RX.search(url)
+    return m.group(1) if m else None
+
+
+def temperature_from_page(page_html, external_id):
+    """Temperatura actual del hilo principal en la página del chollo (no la de los chollos de la barra lateral)."""
+    x = htmlmod.unescape(page_html)
+    i = x.find(f'"threadId":"{external_id}","issueReported')
+    if i < 0:
+        i = x.find(f'"threadId":"{external_id}"')
+    if i < 0:
+        return None
+    temps = re.findall(r'"temperature":(-?[\d.]+)', x[max(0, i - 800):i])
+    return float(temps[-1]) if temps else None
+
+
+def merchant_ok(merchant, wanted):
+    m = (merchant or "").lower()
+    return any(w.lower() in m for w in wanted or [])
+
+
+# ---------------------------------------------------------------- guardar y enlazar
+def upsert_sighting(con, source, d, site_cfg, categories, table):
+    """Inserta o actualiza el chollo. Devuelve (id, es_nuevo)."""
+    t = now()
+    cat = category_for(site_cfg.get("category_map"), categories, d.get("category_raw"), d["title"])
+    row = con.execute("SELECT id, temperature_max FROM sightings WHERE source = ? AND external_id = ?",
+                      (source, d["external_id"])).fetchone()
+    eur = fx.to_eur(d.get("price"), d.get("currency"), table)
+    if row:
+        tmax = max(x for x in (row["temperature_max"], d.get("temperature"), -1e9) if x is not None)
+        con.execute("UPDATE sightings SET title = ?, temperature = COALESCE(?, temperature), temperature_max = ?, "
+                    "price_seen = COALESCE(?, price_seen), currency = COALESCE(?, currency), "
+                    "price_eur = COALESCE(?, price_eur), category = COALESCE(?, category), seen_at = ? WHERE id = ?",
+                    (d["title"], d.get("temperature"), tmax if tmax > -1e9 else None, d.get("price"),
+                     d.get("currency"), eur, cat, t, row["id"]))
+        return row["id"], False
+    cur = con.execute(
+        "INSERT INTO sightings (source, external_id, title, url, merchant, category_raw, category, temperature, "
+        "temperature_max, price_seen, currency, price_eur, country, posted_at, first_seen_at, seen_at, raw_json) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (source, d["external_id"], d["title"], d["url"], d.get("merchant"), d.get("category_raw"), cat,
+         d.get("temperature"), d.get("temperature"), d.get("price"), d.get("currency"), eur, site_cfg.get("country"),
+         d.get("posted_at"), t, t, json.dumps({k: d.get(k) for k in ("price_raw", "merchant")}, ensure_ascii=False)))
+    return cur.lastrowid, True
+
+
+def link_product(con, sighting_id):
+    """Enlaza el chollo con su producto por ASIN; crea el candidato si no existe. Devuelve product_id o None."""
+    s = con.execute("SELECT * FROM sightings WHERE id = ?", (sighting_id,)).fetchone()
+    if not s or not s["asin"]:
+        return None
+    t = now()
+    es = urlparse(s["shop_url"] or "").netloc.endswith("amazon.es")
+    p = con.execute("SELECT id, category FROM products WHERE asin = ? ORDER BY id LIMIT 1", (s["asin"],)).fetchone()
+    if p:
+        pid = p["id"]
+        con.execute("UPDATE products SET category = COALESCE(category, ?), asin_verified = MAX(COALESCE(asin_verified, 0), ?), "
+                    "updated_at = ? WHERE id = ?", (s["category"], int(es), t, pid))
+    else:
+        pid = con.execute("INSERT INTO products (asin, title, category, status, asin_verified, created_at, updated_at) "
+                          "VALUES (?, ?, ?, 'candidato', ?, ?, ?)",
+                          (s["asin"], s["title"] or s["asin"], s["category"], int(es), t, t)).lastrowid
+    con.execute("UPDATE sightings SET product_id = ? WHERE id = ?", (pid, sighting_id))
+    return pid
+
+
+def resolve(con, polite, source, site_cfg, sighting_id):
+    """Busca el enlace real a la tienda (una petición a Pepper) y, si es Amazon, el ASIN."""
+    s = con.execute("SELECT external_id FROM sightings WHERE id = ?", (sighting_id,)).fetchone()
+    r = polite.get(f"{site_cfg['base'].rstrip('/')}/visit/threadmain/{s['external_id']}", allow_redirects=False)
+    shop = shop_url_from_redirect(r.headers.get("Location"))
+    asin = asin_from_url(shop)
+    con.execute("UPDATE sightings SET shop_url = ?, asin = ?, resolved = 1 WHERE id = ?", (shop, asin, sighting_id))
+    return link_product(con, sighting_id) if asin else None
+
+
+def read_site(con, polite, source, site_cfg, radar_cfg, table, budget):
+    """Lee los feeds de una web. Devuelve estadísticas. budget = peticiones de enlace que quedan en esta vuelta."""
+    stats = {"items": 0, "kept": 0, "new": 0, "linked": 0, "resolved": 0, "candidates_new": 0}
+    pep = radar_cfg.get("pepper", {})
+    cats = radar_cfg.get("categories", {})
+    # El feed «hot» trae cada chollo al entrar en hot (100-200°): aquí se guarda todo lo que pase de
+    # feed_min_temperature; min_temperature («caliente de verdad») se aplica luego, con la temperatura máxima.
+    min_t = float(site_cfg.get("feed_min_temperature") or 0)
+    for path in site_cfg.get("feeds", []):
+        r = polite.get(site_cfg["base"].rstrip("/") + path)
+        r.raise_for_status()
+        items = parse_feed(r.content)
+        stats["items"] += len(items)
+        for d in items:
+            if d["temperature"] is None or d["temperature"] < min_t:
+                continue
+            sid, is_new = upsert_sighting(con, source, d, site_cfg, cats, table)
+            stats["kept"] += 1
+            stats["new"] += int(is_new)
+            s = con.execute("SELECT resolved, category, product_id FROM sightings WHERE id = ?", (sid,)).fetchone()
+            if s["resolved"] or not s["category"] or not merchant_ok(d.get("merchant"), pep.get("merchants")):
+                continue
+            if budget[0] <= 0:
+                continue  # se enlazará en la siguiente vuelta
+            budget[0] -= 1
+            before = con.execute("SELECT COUNT(*) FROM products WHERE status = 'candidato'").fetchone()[0]
+            pid = resolve(con, polite, source, site_cfg, sid)
+            stats["resolved"] += 1
+            if pid:
+                stats["linked"] += 1
+                after = con.execute("SELECT COUNT(*) FROM products WHERE status = 'candidato'").fetchone()[0]
+                stats["candidates_new"] += max(0, after - before)
+    return stats
+
+
+def refresh_temperatures(con, polite, radar_cfg, sites):
+    """Relee la temperatura de los chollos enlazados recientes (en la página del chollo, con frecuencia baja)."""
+    rc = radar_cfg.get("pepper", {}).get("refresh", {})
+    rows = con.execute(
+        "SELECT id, source, external_id, url FROM sightings WHERE product_id IS NOT NULL AND source IN ({}) "
+        "AND first_seen_at >= datetime('now', 'localtime', ?) "
+        "AND (refreshed_at IS NULL OR refreshed_at <= datetime('now', 'localtime', ?)) "
+        "ORDER BY COALESCE(refreshed_at, '') LIMIT ?".format(",".join("?" * len(sites))),
+        (*sites, f"-{int(rc.get('max_age_days', 3))} days", f"-{float(rc.get('every_hours', 6))} hours",
+         int(rc.get("max_per_run", 20)))).fetchall()
+    n = 0
+    for s in rows:
+        r = polite.get(s["url"])
+        if r.status_code == 404:
+            con.execute("UPDATE sightings SET refreshed_at = ? WHERE id = ?", (now(), s["id"]))
+            continue
+        temp = temperature_from_page(r.text, s["external_id"])
+        con.execute("UPDATE sightings SET temperature = COALESCE(?, temperature), "
+                    "temperature_max = MAX(COALESCE(temperature_max, 0), COALESCE(?, 0)), refreshed_at = ? WHERE id = ?",
+                    (temp, temp, now(), s["id"]))
+        n += 1
+    return n

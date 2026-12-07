@@ -10,6 +10,7 @@ Uso normal: abre la app WebWatch. Comandos:
   webwatch.py login-item on|off  abrir en la barra de menús al iniciar sesión
   webwatch.py browser URL        abre el navegador del bot (para captchas, cookies, idioma)
   webwatch.py migrate [--revert] pasa los vigilantes de precio a Productos (o lo deshace)
+  webwatch.py radar [--job X]    busca chollos ya (Pepper) sin esperar a su hora
 
 Estructura: nucleo/ (descarga, configuración, avisos), paginas.py (módulo A: cambios de contenido) y
 productos/ (módulo B: catálogo, precios e histórico en productos.db).
@@ -55,7 +56,7 @@ from nucleo.fetch import (_chrome_bin, _is_product, _kill_leftover_chrome, _kill
                           _launch_chrome_cdp, _ld_nodes, _spawn_disclaimed)
 from nucleo.notify import *  # noqa: F401,F403
 import paginas  # noqa: E402  módulo A: cambios de contenido
-from productos import catalogo, migracion  # noqa: E402  módulo B: productos
+from productos import candidatos, catalogo, migracion, tareas  # noqa: E402  módulo B: productos
 from productos.db import db_path as catalogo_db_path  # noqa: E402
 
 
@@ -721,7 +722,14 @@ def build_view():
     ids = {w["id"] for w in watches}
     lasts = [s["last"]["t"] for k, s in state.items() if s.get("last") and k in ids]
     nexts = [w["next"] for w in watches if w.get("enabled", True) and w["next"]]
-    return {"config": public_cfg(cfg), "watches": watches, "history": hist[-500:][::-1],
+    try:
+        sites = (tareas.ajustes.load().get("pepper") or {}).get("sites") or {}
+        radar = {"candidates": candidatos.listing(), "health": candidatos.health(), "running": RADAR_RUN["on"],
+                 "min_temp": {k: (v or {}).get("min_temperature") for k, v in sites.items()},
+                 "discarded": candidatos.listing(("descartado", "archivado", "no_vigilar"), limit=100)}
+    except Exception as e:  # noqa: BLE001
+        radar = {"error": str(e), "candidates": [], "discarded": [], "health": {"sources": [], "jobs": []}}
+    return {"config": public_cfg(cfg), "watches": watches, "history": hist[-500:][::-1], "radar": radar,
             "unseen": sum(1 for h in alerts if h["t"] > seen),
             "alerts_today": sum(1 for h in alerts if h["t"].startswith(today)),
             "last_run": max(lasts) if lasts else None, "next_run": min(nexts) if nexts else None,
@@ -972,6 +980,21 @@ class Handler(BaseHTTPRequestHandler):
             st.pop(b.get("id"), None)
             save_json(STATE_PATH, st)
             return {"ok": True}
+        if path == "/api/radar/run":  # «Buscar ahora»: todas las fuentes, en segundo plano
+            if RADAR_RUN["on"]:
+                return {"ok": True, "running": True}
+            RADAR_RUN["on"] = True
+
+            def work():
+                try:
+                    names = [n for n, *_ in tareas._jobs(tareas.ajustes.load()) if n.startswith("pepper:")]
+                    radar_run(force=names)
+                finally:
+                    RADAR_RUN["on"] = False
+            threading.Thread(target=work, daemon=True).start()
+            return {"ok": True, "running": True}
+        if path == "/api/product/act":
+            return candidatos.act(int(b.get("id")), b.get("action"))
         if path == "/api/run":
             return {"results": run_checks([b["id"]] if b.get("id") else None)}
         if path == "/api/test":
@@ -1133,20 +1156,44 @@ def cmd_ui(_):
     webbrowser.open(f"http://127.0.0.1:{PORT}/")
 
 
+RADAR_RUN = {"on": False}
+
+
+def radar_due():
+    try:
+        return tareas.has_due()
+    except Exception as e:  # noqa: BLE001  (un radar.yaml roto no debe parar las revisiones)
+        print(f"[{now()}] Radar: {e}", flush=True)
+        return False
+
+
+def radar_run(force=None):
+    try:
+        productos_listos()
+        return tareas.run_due(force=force)
+    except Exception as e:  # noqa: BLE001
+        print(f"[{now()}] Radar: {type(e).__name__}: {e}", flush=True)
+        return {"error": str(e)}
+
+
 def cmd_tick(_):
     cfg = load_config()
     if cfg.get("paused"):
         return
     ids = due_ids(cfg)
-    if not ids:
+    radar = radar_due()
+    if not ids and not radar:
         return
     if not online():
         print(f"[{now()}] Sin conexión; lo intento en la próxima vuelta", flush=True)
         return
-    try:
-        run_checks(ids)
-    except Busy:
-        pass
+    if ids:
+        try:
+            run_checks(ids)
+        except Busy:
+            pass
+    if radar:  # descubrimiento de productos (Pepper…): después de las revisiones, nunca a la vez
+        radar_run()
 
 
 def _pid_alive(pid):
@@ -1262,6 +1309,9 @@ def main():
     b.add_argument("url")
     b.add_argument("--pick", choices=["product", "change", "keyword"])
     b.set_defaults(f=cmd_browser)
+    rd = sub.add_parser("radar", help="ejecuta ya las tareas del radar (todas o --job pepper:mydealz…)")
+    rd.add_argument("--job", action="append")
+    rd.set_defaults(f=lambda a: print(radar_run(force=a.job or [n for n, *_ in tareas._jobs(tareas.ajustes.load())])))
     mg = sub.add_parser("migrate", help="pasa los vigilantes de precio a Productos (o --revert para deshacerlo)")
     mg.add_argument("--revert", action="store_true")
     mg.set_defaults(f=lambda a: print(migracion.revert() if a.revert else migracion.migrate()))

@@ -1,0 +1,82 @@
+# Radar de chollos · configuración
+#
+# WebWatch copia este archivo a tu carpeta de datos como radar.yaml la primera vez. Edita esa copia
+# (Ajustes → Abrir carpeta): lo que no pongas allí se toma de aquí. Los cambios valen en la siguiente vuelta.
+
+# Tus categorías. «keywords» sirve para clasificar un chollo cuya categoría de Pepper no está en category_map
+# (se busca en el título, sin distinguir mayúsculas).
+categories:
+  tecnologia:
+    keywords: [cargador, power bank, powerbank, auriculares, earbuds, usb-c, gadget, bluetooth, smartwatch,
+               ladekabel, ladegerät, kopfhörer, charger, headphones]
+  hogar_limpieza:
+    keywords: [aspirador, aspiradora, robot aspirador, limpieza, fregona, mopa, vaporeta, freidora,
+               staubsauger, wischmopp, vacuum, mop, cleaner]
+  coche:
+    keywords: [coche, dashcam, dash cam, compresor, arrancador, aspirador coche, auto, kfz, car charger,
+               jump starter, reifen]
+
+pepper:
+  enabled: true
+  # Solo se buscan los chollos de estas tiendas (en minúsculas; «amazon» vale para amazon.es/.de/.co.uk…)
+  merchants: [amazon]
+  # Peticiones a la página del chollo para sacar el enlace a la tienda, como mucho, en cada vuelta
+  max_resolves_per_run: 15
+  # Pausa entre peticiones a una misma web (segundos, al azar entre los dos valores)
+  pause_seconds: [2, 5]
+  sites:
+    mydealz:
+      base: https://www.mydealz.de
+      feeds: [/rss/hot]
+      every_minutes: 20          # el feed trae 30 chollos y en mydealz eso son unos 45 min
+      min_temperature: 300       # «caliente de verdad» (temperatura máxima alcanzada)
+      feed_min_temperature: 0    # qué chollos del feed se guardan (entran en hot con 100-200°)
+      country: DE
+      category_map:
+        Elektronik: tecnologia
+        Home & Living: hogar_limpieza
+        Lebensmittel & Haushalt: hogar_limpieza
+        Auto & Motorrad: coche
+    hotukdeals:
+      base: https://www.hotukdeals.com
+      feeds: [/rss/hot]
+      every_minutes: 30
+      min_temperature: 300       # «caliente de verdad» (temperatura máxima alcanzada)
+      feed_min_temperature: 0    # qué chollos del feed se guardan (entran en hot con 100-200°)
+      country: GB
+      category_map:
+        Electronics: tecnologia
+        Home & Living: hogar_limpieza
+        Car & Motorcycle: coche
+    chollometro:
+      base: https://www.chollometro.com
+      feeds: [/rss/hot]
+      every_minutes: 30
+      min_temperature: 150
+      feed_min_temperature: 0
+      country: ES
+      category_map:
+        Electrónica: tecnologia
+        Hogar, vivienda y oficina: hogar_limpieza
+        Coches y motos: coche
+
+  # Relectura de la temperatura en la página del chollo: el RSS solo la da al entrar en «hot», así que
+  # para saber hasta dónde sube se mira la página de los chollos enlazados de los últimos días.
+  refresh:
+    every_hours: 6
+    max_per_run: 20
+    max_age_days: 3
+
+# Precio objetivo de los candidatos a partir de chollos pasados
+targets:
+  # Un chollo de Chollometro cuenta si llegó a esta temperatura (por defecto, la de arriba)
+  chollometro_min_temperature: 150
+  # Si no hay historial español se usa el de mydealz/hotukdeals como referencia orientativa
+  foreign_fallback: true
+
+# Cambio de moneda: tipos del BCE (una consulta al día). Si falla, se usan estos.
+fx_fallback: { GBP: 1.17, USD: 0.92 }
+
+scoring:
+  threshold_watch: 5.0
+  archive_after_days: 60

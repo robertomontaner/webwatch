@@ -72,16 +72,19 @@ def save_watch(w, legacy_id=None):
     with session() as con:
         row = con.execute("SELECT id, product_id FROM listings WHERE key = ?", (w["id"],)).fetchone()
         if row:
-            con.execute("UPDATE products SET title = ?, target_price = ?, asin = COALESCE(?, asin), updated_at = ? "
-                        "WHERE id = ?", (w["name"], w.get("below"), asin_of(w["url"]), t, row["product_id"]))
+            con.execute("UPDATE products SET title = ?, target_price = ?, target_source = ?, asin = COALESCE(?, asin), "
+                        "updated_at = ? WHERE id = ?",
+                        (w["name"], w.get("below"), "manual" if w.get("below") is not None else None,
+                         asin_of(w["url"]), t, row["product_id"]))
             con.execute("UPDATE listings SET url = ?, shop = ?, selector_config = ?, extraction_method = ?, "
                         "active = ?, options_json = ? WHERE id = ?",
                         (w["url"], shop_of(w["url"]), w.get("selector") or "", method,
                          int(w.get("enabled", True)), json.dumps(opts), row["id"]))
         else:
-            pid = con.execute("INSERT INTO products (asin, title, status, target_price, created_at, updated_at) "
-                              "VALUES (?, ?, 'vigilando', ?, ?, ?)",
-                              (asin_of(w["url"]), w["name"], w.get("below"), t, t)).lastrowid
+            pid = con.execute("INSERT INTO products (asin, title, status, target_price, target_source, created_at, "
+                              "updated_at) VALUES (?, ?, 'vigilando', ?, ?, ?, ?)",
+                              (asin_of(w["url"]), w["name"], w.get("below"),
+                               "manual" if w.get("below") is not None else None, t, t)).lastrowid
             con.execute("INSERT INTO listings (product_id, key, shop, url, extraction_method, selector_config, "
                         "active, options_json, legacy_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         (pid, w["id"], shop_of(w["url"]), w["url"], method, w.get("selector") or "",
@@ -108,7 +111,7 @@ def toggle(key):
 
 def set_target(key, price):
     with session() as con:
-        return con.execute("UPDATE products SET target_price = ?, updated_at = ? WHERE id = "
+        return con.execute("UPDATE products SET target_price = ?, target_source = 'manual', updated_at = ? WHERE id = "
                            "(SELECT product_id FROM listings WHERE key = ?)", (price, now(), key)).rowcount > 0
 
 

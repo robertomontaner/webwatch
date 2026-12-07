@@ -1,4 +1,4 @@
-# 👁 WebWatch 3.0 para Mac
+# 👁 WebWatch 3.1 para Mac
 
 Vigila páginas web y te avisa cuando cambian: el estado de la obra de tu piso, ofertas en Amazon o AliExpress, stock... Funciona **sin IA**: solo aplica las reglas que tú le pones. Todo se queda en tu Mac.
 
@@ -63,6 +63,18 @@ Con el Mac dormido no puede revisar.
 - **Copia de tus webs.** Ajustes → Exportar guarda la lista en Descargas; Importar la carga en otro Mac.
 
 Todo está en `~/Library/Application Support/WebWatch/`. Para abrir esa carpeta: Ajustes → Abrir carpeta.
+
+## Radar de chollos (Productos → Candidatos)
+
+WebWatch busca solo productos con interés y te los deja en **Productos → Candidatos** para que decidas:
+
+- **De dónde salen:** los chollos que están subiendo en **mydealz** (Alemania), **hotukdeals** (Reino Unido) y **Chollometro**, por RSS, cada 20-30 minutos. Solo los de Amazon y de tus categorías (tecnología, hogar y limpieza, coche).
+- **Cómo llega a Amazon.es:** el enlace del chollo lleva el ASIN; con él se crea el candidato con `amazon.es/dp/ASIN`. No se pide nada a Amazon hasta que lo vigilas. Los vistos en otra Amazon salen como «sin comprobar en amazon.es».
+- **⚡ antes que Chollometro:** está caliente en Alemania o Reino Unido y aún no tiene chollo en Chollometro.
+- **Precio objetivo:** el más bajo al que fue chollo en Chollometro; si no hay, el de mydealz/hotukdeals pasado a euros (orientativo). El que pongas tú nunca se cambia.
+- **Botones:** *Vigilar ya* (pasa a Vigilando y avisa al llegar al objetivo o a su mínimo), *Descartar* y *No vigilar* (no vuelve a salir). Con **Buscar ahora** no esperas a la siguiente vuelta.
+- **Ajustes:** categorías, palabras clave, umbrales de grados y frecuencias en `radar.yaml` (Ajustes → Abrir carpeta).
+- **Si una web bloquea** (demasiadas peticiones o un reto anti-bot), esa fuente se pausa sola hasta el día siguiente y te avisa. Nunca intenta saltarse el bloqueo.
 
 ## Amazon y AliExpress
 

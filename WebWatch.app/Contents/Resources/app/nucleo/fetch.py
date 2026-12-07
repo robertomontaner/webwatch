@@ -515,3 +515,57 @@ class Fetcher:
             fcntl.flock(self._lock, fcntl.LOCK_UN)
             self._lock.close()
         self._pw = self._ctx = self._lock = None
+
+
+# ================================================================ lectura educada (fuentes del radar)
+# Retos anti-bot de verdad (no basta con que la página nombre «recaptcha» en sus scripts)
+CHALLENGE_SIGNS = ("challenge-platform", "cf-chl-", "<title>Just a moment", "validateCaptcha",
+                   "/errors/validateCaptcha", "Enter the characters you see below")
+
+
+class Polite:
+    """Peticiones a fuentes (RSS, páginas de chollos) con pausa al azar entre peticiones al mismo dominio,
+    reintentos con espera creciente ante errores de red o 5xx, y Blocked ante 403/429/503 repetidos o captcha.
+    Nunca intenta saltarse un bloqueo: quien llama pausa la fuente."""
+
+    def __init__(self, pause=(2, 5), timeout=25, retries=2):
+        self.s = requests.Session()
+        self.s.headers.update(HTTP_HEADERS)
+        self.pause, self.timeout, self.retries = pause, timeout, retries
+        self._last = {}  # dominio -> time.time() de la última petición
+
+    def _wait(self, host):
+        import random
+        gap = random.uniform(*self.pause)
+        left = self._last.get(host, 0) + gap - time.time()
+        if left > 0:
+            time.sleep(left)
+        self._last[host] = time.time()
+
+    def get(self, url, allow_redirects=True, **kw):
+        host = urlparse(url).netloc
+        delay = 5
+        for attempt in range(self.retries + 1):
+            self._wait(host)
+            try:
+                r = self.s.get(url, timeout=self.timeout, allow_redirects=allow_redirects, **kw)
+            except (requests.ConnectionError, requests.Timeout):
+                if attempt == self.retries:
+                    raise
+                time.sleep(delay)
+                delay *= 3
+                continue
+            if r.status_code in (403, 429, 503):
+                if attempt == self.retries:
+                    raise Blocked(f"{host} responde {r.status_code} (bloqueo o demasiadas peticiones)")
+                time.sleep(delay)
+                delay *= 3
+                continue
+            if r.status_code >= 500 and attempt < self.retries:
+                time.sleep(delay)
+                delay *= 3
+                continue
+            if any(m in r.text[:30000] for m in CHALLENGE_SIGNS):
+                raise Blocked(f"{host} pide comprobar que no eres un robot")
+            return r
+        raise RuntimeError("sin respuesta")  # no se llega aquí

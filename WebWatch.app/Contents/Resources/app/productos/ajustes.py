@@ -1,0 +1,49 @@
+"""Configuración del radar (radar.yaml en la carpeta de datos, encima de radar.default.yaml)."""
+import shutil
+from pathlib import Path
+
+import yaml
+
+from nucleo.base import DATA
+
+DEFAULT_PATH = Path(__file__).resolve().parent / "radar.default.yaml"
+USER_NAME = "radar.yaml"
+
+
+def user_path():
+    return DATA / USER_NAME
+
+
+def _merge(base, over):
+    """Mezcla diccionarios; listas y valores sueltos del usuario sustituyen a los de fábrica."""
+    out = dict(base)
+    for k, v in (over or {}).items():
+        out[k] = _merge(base[k], v) if isinstance(v, dict) and isinstance(base.get(k), dict) else v
+    return out
+
+
+def load():
+    default = yaml.safe_load(DEFAULT_PATH.read_text(encoding="utf-8")) or {}
+    up = user_path()
+    if not up.exists():
+        DATA.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(DEFAULT_PATH, up)  # con comentarios, para editarla a mano
+        return default
+    try:
+        user = yaml.safe_load(up.read_text(encoding="utf-8")) or {}
+    except yaml.YAMLError as e:
+        raise ValueError(f"radar.yaml tiene un error de formato: {e}") from e
+    if not isinstance(user, dict):
+        raise ValueError("radar.yaml no tiene el formato esperado")
+    return _merge(default, user)
+
+
+def category_for(site_map, categories, raw_category, title):
+    """Mi categoría para un chollo: primero el mapa de categorías de Pepper, luego palabras clave del título."""
+    if raw_category and raw_category in (site_map or {}):
+        return site_map[raw_category]
+    low = (title or "").lower()
+    for name, c in (categories or {}).items():
+        if any(k.lower() in low for k in (c or {}).get("keywords", [])):
+            return name
+    return None
