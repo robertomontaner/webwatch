@@ -23,7 +23,7 @@ def _shop(url):
 def methods_of(sources, es_status, fast):
     """Cómo se descubrió: caliente fuera, ya fue chollo en España, sube rápido."""
     names = {s["source"] for s in sources}
-    out = []
+    out = ["buscado"] if any(s.get("searched") for s in sources) else []
     if names & FOREIGN:
         out.append("fuera")
     if "chollometro" in names or es_status in ("activo", "pasado"):
@@ -44,7 +44,7 @@ def listing(statuses=("candidato",), limit=150, fast=60):
         pm = ",".join("?" * len(ids))
         srows = con.execute(f"""
             SELECT product_id, source, COUNT(*) AS n, MAX(COALESCE(temperature_max, temperature)) AS temp,
-                   MAX(speed) AS speed, MIN(price_eur) AS price_eur, MAX(seen_at) AS last_seen,
+                   MAX(speed) AS speed, MIN(price_eur) AS price_eur, MAX(image_url) AS image_url, MAX(via = 'buscador') AS searched, MAX(seen_at) AS last_seen,
                    MIN(first_seen_at) AS first_seen, MIN(posted_at) AS posted_at,
                    GROUP_CONCAT(DISTINCT shop_url) AS shops,
                    (SELECT url FROM sightings s2 WHERE s2.product_id = s.product_id AND s2.source = s.source
@@ -72,7 +72,8 @@ def listing(statuses=("candidato",), limit=150, fast=60):
         checked = bool(p["es_checked_at"])
         out.append({
             "id": p["id"], "asin": p["asin"], "title": p["title"], "category": p["category"], "status": p["status"],
-            "image_url": p["image_url"] or next((m["image_url"] for m in matches if m["image_url"]), None),
+            "image_url": p["image_url"] or next((s["image_url"] for s in srcs if s["image_url"]), None)
+                         or next((m["image_url"] for m in matches if m["image_url"]), None),
             "target_price": p["target_price"], "target_source": p["target_source"],
             "asin_verified": bool(p["asin_verified"]), "created_at": p["created_at"], "updated_at": p["updated_at"],
             "url_es": f"https://www.amazon.es/dp/{p['asin']}" if p["asin"] else None,

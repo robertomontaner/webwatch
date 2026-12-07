@@ -67,7 +67,9 @@ def score(candidate_title, other_title):
     return round(sum(k in other for k in keys) / len(keys), 2)
 
 
-def parse_results(page_html):
+def parse_cards(page_html, base="https://www.chollometro.com", deal_path="/ofertas/",
+                image_host="static.chollometro.com"):
+    """Tarjetas de chollo de una página de Pepper (búsqueda, listados): vale para las tres webs."""
     out = {}
     for m in CARD_RX.finditer(page_html):
         try:
@@ -82,14 +84,20 @@ def parse_results(page_html):
         pub = t.get("publishedAt")
         out[tid] = {
             "thread_id": tid, "title": t.get("title"), "price": t.get("price") or None,
+            "next_best_price": t.get("nextBestPrice") or None,
             "temperature": t.get("temperature"), "expired": bool(t.get("isExpired")),
             "published_at": datetime.fromtimestamp(pub).strftime("%Y-%m-%d %H:%M:%S") if pub else None,
             "merchant": merchant or t.get("linkHost"), "link_host": t.get("linkHost"),
-            "url": f"https://www.chollometro.com/ofertas/{t.get('titleSlug', '')}-{tid}" if t.get("titleSlug") else None,
-            "image_url": (f"https://static.chollometro.com/{img['path']}/{img['name']}/re/300x300/qt/60/{img['name']}.jpg"
-                          if img.get("path") and img.get("name") else None),
+            "group": (t.get("mainGroup") or {}).get("threadGroupName") if isinstance(t.get("mainGroup"), dict) else None,
+            "url": f"{base.rstrip('/')}{deal_path}{t.get('titleSlug', '')}-{tid}" if t.get("titleSlug") else None,
+            "image_url": (f"https://{image_host}/{img['path']}/{img['name']}/re/300x300/qt/60/{img['name']}.jpg"
+                          if img.get("path") and img.get("name") and image_host else None),
         }
     return list(out.values())
+
+
+def parse_results(page_html):
+    return parse_cards(page_html)
 
 
 def status_of(matches, active_days=30):

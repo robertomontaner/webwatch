@@ -222,7 +222,16 @@ def read_site(con, polite, source, site_cfg, radar_cfg, table, budget):
                 stats["linked"] += 1
                 after = con.execute("SELECT COUNT(*) FROM products WHERE status = 'candidato'").fetchone()[0]
                 stats["candidates_new"] += max(0, after - before)
+    fill_images(con)
     return stats
+
+
+def fill_images(con):
+    """La foto puede llegar en una lectura posterior del feed: se copia al producto que aún no la tiene."""
+    con.execute("UPDATE products SET image_url = (SELECT image_url FROM sightings WHERE product_id = products.id "
+                "AND image_url IS NOT NULL ORDER BY COALESCE(temperature_max, temperature) DESC LIMIT 1) "
+                "WHERE image_url IS NULL AND EXISTS (SELECT 1 FROM sightings WHERE product_id = products.id "
+                "AND image_url IS NOT NULL)")
 
 
 def refresh_temperatures(con, polite, radar_cfg, sites):

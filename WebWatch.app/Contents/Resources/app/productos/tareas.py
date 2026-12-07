@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 
 from nucleo.base import DATA, now
 from nucleo.fetch import Blocked, Polite
-from productos import ajustes, chollometro, fx, objetivos, pepper
+from productos import ajustes, buscar, chollometro, fx, objetivos, pepper
 from productos.db import autocommit, session
 
 LOCK = DATA / ".radar.lock"
@@ -156,3 +156,43 @@ def run_due(force=None, log=print):
     finally:
         fcntl.flock(lock, fcntl.LOCK_UN)
         lock.close()
+
+
+# ---------------------------------------------------------------- buscador a demanda
+def _search_client(cfg):
+    pep = cfg.get("pepper", {})
+    lo, hi = pep.get("pause_seconds", (2, 5))
+    return Polite(pause=(min(lo, 1), min(hi, 2)))  # pocas peticiones y las pide el usuario: pausa corta
+
+
+def search(query, overrides=None, log=print):
+    """Busca en todas las webs (las que no estén en pausa por bloqueo). No guarda nada."""
+    query = (query or "").strip()
+    if len(query) < 2:
+        raise ValueError("Escribe qué quieres buscar")
+    cfg = ajustes.load()
+    sites = dict((cfg.get("pepper") or {}).get("sites") or {})
+    with autocommit() as con:
+        paused = [s for s in sites if _paused(con, s)]
+    for s in paused:
+        sites.pop(s)
+    cfg["pepper"] = dict(cfg.get("pepper") or {}, sites=sites)
+    out = buscar.search(_search_client(cfg), cfg, query, overrides, fx.rates(cfg.get("fx_fallback")), log)
+    for s in paused:
+        out[s] = {"query": "", "error": "en pausa hasta mañana (la web bloqueó)"}
+    return {"query": query, "sites": out, "suggested": buscar.queries(query, cfg)}
+
+
+def add_from_search(site, item):
+    cfg = ajustes.load()
+    with autocommit() as con:
+        if _paused(con, site):
+            raise ValueError(f"{site} está en pausa hasta mañana")
+        try:
+            pid, msg = buscar.add(con, _search_client(cfg), cfg, site, item, fx.rates(cfg.get("fx_fallback")))
+        except Blocked as e:
+            _health(con, site, False, error=str(e), pause=True)
+            raise ValueError(f"{site} ha bloqueado: se pausa hasta mañana") from e
+        if pid:
+            objetivos.update(con, cfg)
+    return {"ok": bool(pid), "id": pid, "message": msg}

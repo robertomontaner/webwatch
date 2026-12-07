@@ -144,6 +144,10 @@ MIGRATIONS = [
         UNIQUE (product_id, thread_id)
     );
     """,
+    # 4 · de dónde llegó el chollo: NULL = radar, 'buscador' = lo añadiste tú desde el buscador
+    """
+    ALTER TABLE sightings ADD COLUMN via TEXT;
+    """,
 ]
 
 

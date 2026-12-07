@@ -12,7 +12,7 @@ RADAR = {
     "pepper": {"enabled": True, "merchants": ["amazon"], "max_resolves_per_run": 15, "pause_seconds": [0, 0],
                "refresh": {"every_hours": 6, "max_per_run": 20, "max_age_days": 3},
                "sites": {
-                   "chollometro": {"base": "https://www.chollometro.com", "feeds": ["/rss/hot"], "every_minutes": 30,
+                   "chollometro": {"base": "https://www.chollometro.com", "image_host": "static.chollometro.com", "feeds": ["/rss/hot"], "every_minutes": 30,
                                    "min_temperature": 150, "country": "ES", "category_map": {"Gaming": "juegos"}},
                    "mydealz": {"base": "https://www.mydealz.de", "feeds": ["/rss/hot"], "every_minutes": 20,
                                "min_temperature": 300, "country": "DE", "category_map": {}},

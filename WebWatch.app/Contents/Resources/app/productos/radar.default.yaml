@@ -26,6 +26,7 @@ pepper:
   pause_seconds: [2, 5]
   sites:
     mydealz:
+      deal_path: /deals/
       base: https://www.mydealz.de
       image_host: static.mydealz.de
       feeds: [/rss/hot]
@@ -39,6 +40,7 @@ pepper:
         Lebensmittel & Haushalt: hogar_limpieza
         Auto & Motorrad: coche
     hotukdeals:
+      deal_path: /deals/
       base: https://www.hotukdeals.com
       image_host: images.hotukdeals.com
       feeds: [/rss/hot]
@@ -51,6 +53,7 @@ pepper:
         Home & Living: hogar_limpieza
         Car & Motorcycle: coche
     chollometro:
+      deal_path: /ofertas/
       base: https://www.chollometro.com
       image_host: static.chollometro.com
       feeds: [/rss/hot]
@@ -79,6 +82,12 @@ es_check:
   min_score: 0.6            # parecido mínimo del título (0-1) para contar como el mismo producto
   target_min_score: 0.8     # parecido mínimo para usar su precio como objetivo
   active_days: 30           # un chollo no caducado de hace menos de esto cuenta como «activo»
+
+# Buscador (Productos → Buscar): para mydealz y hotukdeals la búsqueda se traduce con un diccionario de palabras
+# de producto. Añade aquí las tuyas: palabra en español: [alemán, inglés]
+search:
+  dictionary: {}
+    # patinete: [e-scooter, e-scooter]
 
 # Cómo se descubrió cada candidato (filtro «Método» del panel)
 methods:

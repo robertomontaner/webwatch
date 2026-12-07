@@ -1007,6 +1007,10 @@ class Handler(BaseHTTPRequestHandler):
                     RADAR_RUN["on"] = False
             threading.Thread(target=work, daemon=True).start()
             return {"ok": True, "running": True}
+        if path == "/api/radar/search":  # buscador: un producto en todas las webs a la vez
+            return tareas.search(b.get("q"), b.get("overrides") or {})
+        if path == "/api/radar/add":  # añadir un resultado del buscador a candidatos
+            return tareas.add_from_search(b.get("site"), b.get("item") or {})
         if path == "/api/product/act":
             return candidatos.act(int(b.get("id")), b.get("action"))
         if path == "/api/run":
