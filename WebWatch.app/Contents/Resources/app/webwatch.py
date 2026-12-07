@@ -9,6 +9,10 @@ Uso normal: abre la app WebWatch. Comandos:
   webwatch.py install|uninstall  activa/quita la revisión automática (launchd)
   webwatch.py login-item on|off  abrir en la barra de menús al iniciar sesión
   webwatch.py browser URL        abre el navegador del bot (para captchas, cookies, idioma)
+  webwatch.py migrate [--revert] pasa los vigilantes de precio a Productos (o lo deshace)
+
+Estructura: nucleo/ (descarga, configuración, avisos), paginas.py (módulo A: cambios de contenido) y
+productos/ (módulo B: catálogo, precios e histórico en productos.db).
 """
 import argparse
 import csv
@@ -42,1060 +46,62 @@ try:
 except ImportError:
     PARSER = "html.parser"
 
-VERSION = (Path(__file__).resolve().parent / "VERSION").read_text().strip() if (Path(__file__).resolve().parent / "VERSION").exists() else "2.1"
-BASE = Path(__file__).resolve().parent
-DATA = Path(os.environ.get("WEBWATCH_DATA") or (BASE.parent if BASE.name == "app" else BASE))
-CONFIG_PATH = DATA / "config.json"
-STATE_PATH = DATA / "state.json"
-HISTORY_PATH = DATA / "history.json"
-UI_PATH = DATA / "ui.json"
-LOG_PATH = DATA / "webwatch.log"
-PROFILE_DIR = DATA / "browser-profile"
-RUN_LOCK = DATA / ".run.lock"
-PROGRESS_PATH = DATA / "progress.json"
-NOTIFY_QUEUE = DATA / "notify-queue.jsonl"
-APP_LOCK = DATA / ".app.lock"
-SHOTS_DIR = DATA / "capturas"
-PICK_PATH = DATA / "pick.json"
-BROWSER_LOCK = DATA / ".browser.lock"
-BOT_PID = DATA / ".bot-browser.pid"
-APP_PATH_FILE = DATA / "app_path.txt"
-LABEL = "com.webwatch.bot"
-LABEL_MENUBAR = "com.webwatch.menubar"
-LA_DIR = Path.home() / "Library" / "LaunchAgents"
-PORT = 8750
-TICK_SECONDS = 600
-IS_MAC = platform.system() == "Darwin"
-BLOCK_RETRY_HOURS = 6  # con captcha no insiste: cada intento empeora la «reputación» ante la tienda
+from nucleo.base import *  # noqa: F401,F403  (núcleo compartido: rutas, utilidades, progreso)
+from nucleo.base import _PROGRESS, _chrome_major, _copy, _merge  # noqa: F401
+from nucleo.config import *  # noqa: F401,F403
+from nucleo.config import _KC, _jitter  # noqa: F401
+from nucleo.fetch import *  # noqa: F401,F403
+from nucleo.fetch import (_chrome_bin, _is_product, _kill_leftover_chrome, _kill_tree,  # noqa: F401
+                          _launch_chrome_cdp, _ld_nodes, _spawn_disclaimed)
+from nucleo.notify import *  # noqa: F401,F403
+import paginas  # noqa: E402  módulo A: cambios de contenido
+from productos import catalogo, migracion  # noqa: E402  módulo B: productos
+from productos.db import db_path as catalogo_db_path  # noqa: E402
 
 
-def _chrome_major():
-    """Versión real de Chrome instalado: el user agent debe coincidir con la que anuncia el propio navegador
-    (sec-ch-ua). Si no coincide, las tiendas lo ven como bot y piden captcha aunque ya lo resolvieras."""
-    for app in ("/Applications/Google Chrome.app", str(Path.home() / "Applications/Google Chrome.app")):
-        try:
-            with open(f"{app}/Contents/Info.plist", "rb") as f:
-                return str(plistlib.load(f)["CFBundleShortVersionString"]).split(".")[0]
-        except Exception:  # noqa: BLE001
-            continue
-    return "142"
+# ================================================================ módulos: Páginas y Productos
+def is_product(w):
+    return w.get("type") in ("product", "price")
 
 
-CHROME_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
-             f"(KHTML, like Gecko) Chrome/{_chrome_major()}.0.0.0 Safari/537.36")
-HTTP_HEADERS = {
-    "User-Agent": CHROME_UA,
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-    "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
-    "Upgrade-Insecure-Requests": "1",
-    "Cache-Control": "no-cache",
-}
-ALI_COOKIE = "site=esp&c_tp=EUR&region=ES&b_locale=es_ES"
-STORE_NAMES = {"amazon": "Amazon", "aliexpress": "AliExpress"}
-
-DEFAULT_CONFIG = {
-    "interval_hours": 4,
-    "paused": False,
-    "defaults": {"timeout": 30, "pause_seconds": 3, "alert_after_errors": 3},
-    "notify_desktop": True,
-    "telegram": {"enabled": False, "token": "", "chat_id": ""},
-    "quiet": {"enabled": False, "from": "23:00", "to": "08:00"},
-    "updates": {"auto_check": True},
-    "csv": {"enabled": True, "path": "observaciones.csv", "delimiter": ";"},
-    "watches": [
-        {"id": "obra0001", "name": "Obra piso Greenquart", "url": "https://greenquart.com/estado-obra.php",
-         "type": "change", "selector": "", "ignore": [], "render": "auto", "interval": None, "enabled": True}
-    ],
-}
+def module_of(w):
+    """Sección del panel: los precios van a Productos aunque sigan en config.json (migración deshecha)."""
+    return "productos" if is_product(w) else "paginas"
 
 
-# ================================================================ utilidades
-def _copy(v):
-    return json.loads(json.dumps(v))
+def in_db(w):
+    """¿Está guardado en productos.db (y no en config.json)?"""
+    return w.get("module") == "productos"
 
 
-def _merge(dst, src):
-    for k, v in src.items():
-        if k not in dst:
-            dst[k] = _copy(v)
-        elif isinstance(v, dict) and isinstance(dst[k], dict):
-            _merge(dst[k], v)
+def productos_listos():
+    """Crea/actualiza la base de datos de Productos y migra los vigilantes de precio que queden."""
+    migracion.ensure()
 
 
-def load_json(path, default):
+def all_watches(cfg=None):
+    """Páginas (config.json) + listings de Productos (productos.db), en ese orden."""
+    cfg = cfg or load_config()
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-    except (FileNotFoundError, ValueError):
-        return default
-
-
-def save_json(path, data):
-    path = Path(path)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, path)
-
-
-def load_config():
-    DATA.mkdir(parents=True, exist_ok=True)
-    if not CONFIG_PATH.exists():
-        save_json(CONFIG_PATH, DEFAULT_CONFIG)
-    cfg = load_json(CONFIG_PATH, None) or _copy(DEFAULT_CONFIG)
-    _merge(cfg, DEFAULT_CONFIG)
-    dirty = cfg.pop("excel", None) is not None
-    tok = cfg["telegram"].get("token", "")
-    if IS_MAC and tok and keychain_set(tok):  # el token ya no se guarda en texto plano
-        cfg["telegram"]["token"] = ""
-        cfg["telegram"]["keychain"] = True
-        dirty = True
-    if dirty:
-        save_json(CONFIG_PATH, cfg)
-    for w in cfg["watches"]:
-        if w.get("type") == "price":  # versión 1
-            w["type"] = "product"
-        w.setdefault("render", "auto")
-        if w["render"] == "http" and store_of(w.get("url", "")):
-            w["render"] = "auto"
-    return cfg
-
-
-KC_SERVICE, KC_ACCOUNT = "WebWatch", "telegram-bot-token"
-
-
-def keychain_set(secret):
-    if not IS_MAC:
-        return False
-    _KC["t"] = 0
-    if not secret:
-        subprocess.run(["security", "delete-generic-password", "-s", KC_SERVICE, "-a", KC_ACCOUNT],
-                       capture_output=True)
-        return True
-    r = subprocess.run(["security", "add-generic-password", "-U", "-s", KC_SERVICE, "-a", KC_ACCOUNT,
-                        "-l", "WebWatch · bot de Telegram", "-w", secret], capture_output=True)
-    return r.returncode == 0
-
-
-_KC = {"t": 0, "v": ""}
-
-
-def keychain_get():
-    if not IS_MAC:
-        return ""
-    if time.time() - _KC["t"] < 60:
-        return _KC["v"]
-    r = subprocess.run(["security", "find-generic-password", "-s", KC_SERVICE, "-a", KC_ACCOUNT, "-w"],
-                       capture_output=True, text=True)
-    _KC.update(t=time.time(), v=r.stdout.strip() if r.returncode == 0 else "")
-    return _KC["v"]
-
-
-def tg_token(cfg):
-    tg = cfg.get("telegram", {})
-    return tg.get("token") or (keychain_get() if tg.get("keychain") else "")
-
-
-def save_config(cfg):
-    save_json(CONFIG_PATH, cfg)
-
-
-def now():
-    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
-
-def ts(t):
-    return datetime.strptime(t, "%Y-%m-%d %H:%M:%S").timestamp()
-
-
-def fmt_ts(x):
-    return datetime.fromtimestamp(x).strftime("%Y-%m-%d %H:%M:%S")
-
-
-def norm(text):
-    return re.sub(r"\s+", " ", text or "").strip()
-
-
-def data_path(p, default):
-    p = Path(os.path.expanduser(p or default))
-    return p if p.is_absolute() else DATA / p
-
-
-def csv_path(cfg):
-    return data_path(cfg["csv"].get("path"), "observaciones.csv")
-
-
-def has_playwright():
-    return importlib.util.find_spec("playwright") is not None
-
-
-def online():
-    for host, port in (("1.1.1.1", 443), ("8.8.8.8", 53), ("apple.com", 443)):
-        try:
-            socket.create_connection((host, port), timeout=3).close()
-            return True
-        except OSError:
-            continue
-    return False
-
-
-STORE_MIN_HOURS = 2  # Amazon/AliExpress: más a menudo dispara captchas a diario
-
-
-def in_quiet(cfg, at=None):
-    q = cfg.get("quiet") or {}
-    if not q.get("enabled"):
-        return False
-    cur = (at or datetime.now()).strftime("%H:%M")
-    a, b = q.get("from", "23:00"), q.get("to", "08:00")
-    return (a <= cur < b) if a <= b else (cur >= a or cur < b)
-
-
-def interval_of(w, cfg):
-    h = float(w.get("interval") or cfg.get("interval_hours") or 4)
-    if store_of(w.get("url", "")):
-        h = max(h, STORE_MIN_HOURS)
-    return h * 3600
-
-
-def _jitter(w, st):
-    """Variación estable (misma para is_due y para «próxima revisión») a partir de la web y su última
-    revisión. Tiendas: +0-25 % (nunca por debajo del mínimo), resto ±10 %. Así no revisa siempre a la
-    misma hora exacta, que es un patrón muy de bot."""
-    seed = f"{w.get('id')}|{(st.get('last') or {}).get('t', '')}".encode()
-    r = int(hashlib.sha256(seed).hexdigest()[:8], 16) / 0xFFFFFFFF
-    return 1 + 0.25 * r if store_of(w.get("url", "")) else 0.9 + 0.2 * r
-
-
-def retry_interval(w, st, cfg):
-    iv = interval_of(w, cfg)
-    if st.get("blocked"):
-        iv = max(iv, BLOCK_RETRY_HOURS * 3600)  # captcha: no insistir hasta que lo resuelvas
-    elif st.get("errors"):
-        iv = min(iv, 1800)  # otro fallo: reintenta en 30 min
-    return iv * _jitter(w, st)
-
-
-def is_due(w, st, cfg):
-    last = (st.get("last") or {}).get("t")
-    if not last:
-        return True
-    return time.time() - ts(last) >= retry_interval(w, st, cfg) - 60
-
-
-def money(p, cur=None):
-    if p is None:
-        return "—"
-    s = f"{p:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
-    sym = {"EUR": "€", "USD": "$", "GBP": "£"}.get(cur or "EUR", cur or "")
-    return f"{s} {sym}".strip()
-
-
-def parse_price(text):
-    """'1.299,95 €' -> 1299.95 ; '$1,299.95' -> 1299.95 ; '49,90' -> 49.9"""
-    m = re.search(r"\d[\d.,\s  ]*", text or "")
-    if not m:
-        return None
-    s = re.sub(r"[\s  ]", "", m.group(0)).rstrip(".,")
-    if "," in s and "." in s:
-        if s.rfind(",") > s.rfind("."):
-            s = s.replace(".", "").replace(",", ".")
-        else:
-            s = s.replace(",", "")
-    elif "," in s:
-        head, _, tail = s.rpartition(",")
-        s = head.replace(",", "") + "." + tail if len(tail) <= 2 else s.replace(",", "")
-    elif s.count(".") > 1 or (s.count(".") == 1 and len(s.rpartition(".")[2]) == 3):
-        s = s.replace(".", "")
-    try:
-        v = float(s)
-        return v if v > 0 else None
-    except ValueError:
-        return None
-
-
-def guess_currency(text):
-    t = text or ""
-    for sym, code in (("€", "EUR"), ("EUR", "EUR"), ("£", "GBP"), ("US $", "USD"), ("US$", "USD"), ("$", "USD")):
-        if sym in t:
-            return code
-    return None
-
-
-# ================================================================ tiendas
-def store_of(url):
-    h = urlparse(url or "").netloc.lower()
-    if re.search(r"(^|\.)amazon\.", h) or h.endswith("amzn.eu") or h.endswith("amzn.to") or h.endswith("a.co"):
-        return "amazon"
-    if "aliexpress." in h:
-        return "aliexpress"
-    return None
-
-
-def canonical_url(url):
-    st = store_of(url)
-    host = urlparse(url).netloc
-    if st == "amazon":
-        m = re.search(r"/(?:dp|gp/product|gp/aw/d|exec/obidos/ASIN)/([A-Z0-9]{10})", url)
-        if m and "amazon." in host:
-            return f"https://{host}/dp/{m.group(1)}"
-    if st == "aliexpress":
-        m = re.search(r"/item/(\d+)\.html", url)
-        if m:
-            return f"https://{host}/item/{m.group(1)}.html"
-    return url
-
-
-class Blocked(Exception):
-    pass
-
-
-class Busy(Exception):
-    pass
-
-
-BLOCK_SIGNS = {
-    "amazon": ["validateCaptcha", "captchacharacters", "api-services-support@amazon.com",
-               "Introduce los caracteres que ves", "Enter the characters you see below"],
-    "aliexpress": ["_____tmd_____", "baxia-punish", "nc_1_n1z", "x5secdata", "Slide to verify"],
-}
-
-
-def detect_block(html, store):
-    for s in BLOCK_SIGNS.get(store or "", []):
-        if s in html:
-            raise Blocked(f"{STORE_NAMES[store]} pide verificar que eres humano (captcha). "
-                          "Ábrela una vez en el navegador del bot y resuélvelo.")
-
-
-AMZ_PRICE = [
-    "#corePrice_feature_div .a-price .a-offscreen", "#corePriceDisplay_desktop_feature_div .a-price .a-offscreen",
-    "#apex_desktop .a-price .a-offscreen", "#tp_price_block_total_price_ww .a-offscreen",
-    "#priceblock_dealprice", "#priceblock_ourprice", "#priceblock_saleprice", "#price_inside_buybox",
-    "#newBuyBoxPrice", "#kindle-price", ".a-price .a-offscreen",
-]
-ALI_PRICE = [
-    "[class*='price-default--current']", "[class*='price--currentPriceText']", ".product-price-current",
-    "[class*='product-price-current']", "[class*='uniform-banner-box-price']", "[class*='price--current']",
-]
-ALI_RX_TEXT = [r'"formatedActivityPrice"\s*:\s*"([^"]+)"', r'"formatedPrice"\s*:\s*"([^"]+)"']
-ALI_RX_NUM = [r'"minActivityAmount"\s*:\s*\{[^{}]*?"value"\s*:\s*([\d.]+)',
-              r'"minAmount"\s*:\s*\{[^{}]*?"value"\s*:\s*([\d.]+)']
-WAIT_SEL = {
-    "amazon": "#productTitle, form[action*='validateCaptcha'], #captchacharacters",
-    "aliexpress": ", ".join(ALI_PRICE + ["[data-pl='product-title']", "iframe[src*='punish']"]),
-}
-
-
-def _ld_nodes(data):
-    if isinstance(data, list):
-        for x in data:
-            yield from _ld_nodes(x)
-    elif isinstance(data, dict):
-        yield data
-        for k in ("@graph", "mainEntity", "hasVariant"):
-            if k in data:
-                yield from _ld_nodes(data[k])
-
-
-def _is_product(node):
-    t = node.get("@type")
-    t = t if isinstance(t, list) else [t]
-    return any(str(x).lower() in ("product", "productgroup", "book", "individualproduct", "vehicle") for x in t)
-
-
-def first_price(soup, selectors):
-    for sel in selectors:
-        for el in soup.select(sel)[:3]:
-            txt = el.get("content") or el.get("value") or el.get_text(" ")
-            p = parse_price(txt)
-            if p:
-                return p, txt
-    return None, None
-
-
-def extract_product(html, url="", store=None, selector=""):
-    soup = BeautifulSoup(html, PARSER)
-    info = {"title": None, "price": None, "currency": None, "available": None}
-
-    if store == "amazon":
-        t = soup.select_one("#productTitle")
-        if t:
-            info["title"] = norm(t.get_text())
-        p, txt = first_price(soup, AMZ_PRICE)
-        if p is None:
-            w, f = soup.select_one(".a-price .a-price-whole"), soup.select_one(".a-price .a-price-fraction")
-            if w:
-                txt = norm(w.get_text()).rstrip(".,") + "," + (norm(f.get_text()) if f else "00")
-                p = parse_price(txt)
-        if p:
-            sym = soup.select_one(".a-price-symbol")
-            info["price"] = p
-            info["currency"] = guess_currency(txt) or guess_currency(sym.get_text() if sym else "")
-        av = soup.select_one("#availability")
-        if soup.select_one("#outOfStock"):
-            info["available"] = False
-        elif av:
-            a = av.get_text(" ").lower()
-            if any(k in a for k in ("no disponible", "unavailable", "agotado", "sin stock", "out of stock")):
-                info["available"] = False
-            elif any(k in a for k in ("en stock", "in stock", "disponible", "quedan", "only", "envío")):
-                info["available"] = True
-        if info["available"] is None and soup.select_one("#add-to-cart-button"):
-            info["available"] = True
-
-    if store == "aliexpress":
-        t = soup.select_one("[data-pl='product-title']") or soup.select_one("h1")
-        if t:
-            info["title"] = norm(t.get_text())
-        p, txt = first_price(soup, ALI_PRICE)
-        if p is None:
-            for rx in ALI_RX_TEXT:
-                m = re.search(rx, html)
-                if m and parse_price(m.group(1)):
-                    p, txt = parse_price(m.group(1)), m.group(1)
-                    break
-        if p is None:
-            for rx in ALI_RX_NUM:
-                m = re.search(rx, html)
-                if m:
-                    p, txt = float(m.group(1)), ""
-                    break
-        if p:
-            info["price"], info["currency"] = p, guess_currency(txt) or "EUR"
-        m = re.search(r'"totalAvailQuantity"\s*:\s*(\d+)', html)
-        if m:
-            info["available"] = int(m.group(1)) > 0
-
-    # Datos estructurados (sirven para la mayoría de tiendas)
-    for s in soup.select('script[type="application/ld+json"]'):
-        try:
-            data = json.loads(s.string or s.get_text() or "")
-        except ValueError:
-            continue
-        for node in _ld_nodes(data):
-            if not _is_product(node):
-                continue
-            info["title"] = info["title"] or node.get("name")
-            offers = node.get("offers")
-            if isinstance(offers, list):
-                offers = offers[0] if offers else None
-            if not isinstance(offers, dict):
-                continue
-            raw = offers.get("price", offers.get("lowPrice"))
-            if raw is None and isinstance(offers.get("priceSpecification"), dict):
-                raw = offers["priceSpecification"].get("price")
-            try:
-                p = float(raw) if raw not in (None, "") else None
-            except (TypeError, ValueError):
-                p = parse_price(str(raw))
-            if p and info["price"] is None:
-                info["price"], info["currency"] = p, offers.get("priceCurrency") or info["currency"]
-            av = str(offers.get("availability", ""))
-            if av and info["available"] is None:
-                info["available"] = not any(x in av for x in ("OutOfStock", "SoldOut", "Discontinued"))
-
-    if info["price"] is None:
-        p, txt = first_price(soup, ['meta[property="product:price:amount"]', 'meta[property="og:price:amount"]',
-                                    '[itemprop="price"]'])
-        if p:
-            cur = soup.select_one('meta[property="product:price:currency"], meta[property="og:price:currency"], '
-                                  '[itemprop="priceCurrency"]')
-            info["price"] = p
-            info["currency"] = (cur.get("content") if cur else None) or guess_currency(txt)
-
-    if selector:
-        els = soup.select(selector)
-        if not els:
-            raise RuntimeError(f"El selector «{selector}» no encuentra nada en la página")
-        txt = norm(els[0].get("content") or els[0].get_text(" "))
-        p = parse_price(txt)
-        if p is None:
-            raise RuntimeError(f"El selector encuentra «{txt[:60]}», pero no parece un precio")
-        info["price"], info["currency"] = p, guess_currency(txt) or info["currency"]
-
-    if not info["title"]:
-        og = soup.select_one('meta[property="og:title"]')
-        info["title"] = (og.get("content") if og else None) or (soup.title.get_text() if soup.title else None)
-    info["title"] = norm(info["title"])[:160] or None
-    return info
-
-
-def extract_text(html, selector, ignore):
-    soup = BeautifulSoup(html, PARSER)
-    for t in soup(["script", "style", "noscript", "svg"]):
-        t.decompose()
-    if selector:
-        els = soup.select(selector)
-        if not els:
-            raise RuntimeError(f"El selector «{selector}» no encuentra nada en la página")
-    else:
-        els = [soup.body or soup]
-    text = norm(" ".join(e.get_text(" ") for e in els))
-    for pat in ignore or []:
-        try:
-            text = re.sub(pat, "", text)
-        except re.error as e:
-            raise RuntimeError(f"Expresión a ignorar no válida «{pat}»: {e}")
-    title = norm(soup.title.get_text()) if soup.title else None
-    return norm(text), title
-
-
-def describe_diff(old, new, limit=700):
-    """Resume el cambio en frases legibles: «antes» → «ahora», añadido, quitado."""
-    a, b = old.split(" "), new.split(" ")
-    sm = difflib.SequenceMatcher(None, a, b, autojunk=False)
-    out = []
-    for op, i1, i2, j1, j2 in sm.get_opcodes():
-        if op == "equal":
-            continue
-        ctx = " ".join(a[max(0, i1 - 3):i1])
-        pre = f"…{ctx} " if ctx else ""
-        was, now_ = " ".join(a[i1:i2]), " ".join(b[j1:j2])
-        if op == "replace":
-            out.append(f"✏️ {pre}«{was}» → «{now_}»")
-        elif op == "insert":
-            out.append(f"➕ {pre}«{now_}»")
-        else:
-            out.append(f"➖ {pre}«{was}»")
-    txt = "\n".join(out) or "(cambio menor de formato)"
-    return txt[:limit] + ("…" if len(txt) > limit else "")
-
-
-def friendly_error(e, url):
-    host = urlparse(url).netloc.replace("www.", "") or "la web"
-    if isinstance(e, requests.Timeout):
-        return f"{host} tardó demasiado en responder"
-    if isinstance(e, requests.ConnectionError):
-        return f"No se pudo conectar con {host} (¿sin internet o la web está caída?)"
-    if isinstance(e, requests.HTTPError) and e.response is not None:
-        code = e.response.status_code
-        return {404: "La página ya no existe (error 404)", 403: f"{host} no deja entrar al bot (error 403)",
-                401: "La página pide usuario y contraseña", 429: f"{host} pide ir más despacio (error 429)"}.get(
-            code, f"{host} respondió con error {code}")
-    msg = str(e)
-    if type(e).__name__ == "TimeoutError" or "Timeout" in msg.split("\n")[0]:
-        return f"{host} tardó demasiado en cargar en el navegador del bot"
-    return msg.split("\nCall log:")[0]
-
-
-# ================================================================ progreso (lo que está haciendo ahora)
-_PROGRESS = {}
-
-
-def progress(**kw):
-    """Guarda el paso actual de la revisión para que el panel y el menú lo enseñen en vivo."""
-    _PROGRESS.update(kw, t=now(), pid=os.getpid())
-    try:
-        tmp = PROGRESS_PATH.with_suffix(".tmp")
-        tmp.write_text(json.dumps(_PROGRESS, ensure_ascii=False))
-        tmp.replace(PROGRESS_PATH)
-    except OSError:
-        pass
-
-
-def step(text):
-    if _PROGRESS.get("running"):
-        progress(step=text)
-
-
-def read_progress():
-    p = load_json(PROGRESS_PATH, {})
-    if p.get("running"):
-        try:
-            os.kill(int(p.get("pid", 0)), 0)
-        except (OSError, ValueError):
-            p["running"] = False  # el proceso murió a medias
-    return p
-
-
-# ================================================================ descarga
-def _chrome_bin():
-    for app in ("/Applications/Google Chrome.app", str(Path.home() / "Applications/Google Chrome.app")):
-        b = f"{app}/Contents/MacOS/Google Chrome"
-        if os.access(b, os.X_OK):
-            return b
-    return None
-
-
-def _spawn_disclaimed(argv):
-    """Lanza un proceso que macOS trata como «responsable de sí mismo» (como si lo abrieras desde el Dock).
-    Sin esto, cuando Chrome toca su propio .app al arrancar (limpieza tras actualizarse), macOS culpa a quien
-    lo lanzó y sale «Se ha impedido que python3.12 / WebWatch pueda modificar apps de tu Mac»."""
-    import ctypes
-    libc = ctypes.CDLL(None, use_errno=True)
-    attr, fa, pid = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_int(0)
-    libc.posix_spawnattr_init(ctypes.byref(attr))
-    libc.posix_spawn_file_actions_init(ctypes.byref(fa))
-    try:
-        libc.responsibility_spawnattrs_setdisclaim(ctypes.byref(attr), 1)
-        for fd in (0, 1, 2):
-            libc.posix_spawn_file_actions_addopen(ctypes.byref(fa), fd, b"/dev/null", os.O_RDWR, 0)
-        cargv = (ctypes.c_char_p * (len(argv) + 1))(*[a.encode() for a in argv], None)
-        env = [f"{k}={v}".encode() for k, v in os.environ.items()]
-        cenv = (ctypes.c_char_p * (len(env) + 1))(*env, None)
-        rc = libc.posix_spawn(ctypes.byref(pid), argv[0].encode(), ctypes.byref(fa), ctypes.byref(attr), cargv, cenv)
-        if rc:
-            raise OSError(rc, os.strerror(rc))
-        return pid.value
-    finally:
-        libc.posix_spawn_file_actions_destroy(ctypes.byref(fa))
-        libc.posix_spawnattr_destroy(ctypes.byref(attr))
-
-
-def _launch_chrome_cdp(pw, headless):
-    """Chrome real lanzado por nosotros (descolgado) y Playwright conectado por CDP."""
-    binp = _chrome_bin()
-    if not binp or platform.system() != "Darwin":
-        return None
-    _kill_leftover_chrome()
-    port_file = PROFILE_DIR / "DevToolsActivePort"
-    port_file.unlink(missing_ok=True)
-    args = [binp, f"--user-data-dir={PROFILE_DIR}", "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1",
-            "--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "--password-store=basic",
-            "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows",
-            "--disable-renderer-backgrounding", "--disable-blink-features=AutomationControlled", "--lang=es-ES", "--accept-lang=es-ES,es;q=0.9,en;q=0.8"]
-    if headless:
-        args += ["--headless=new", f"--user-agent={CHROME_UA}", "--window-size=1366,900", "--hide-scrollbars",
-                 "--mute-audio"]
-    args.append("about:blank")
-    pid = _spawn_disclaimed(args)
-    import atexit
-    atexit.register(_kill_tree, pid)  # si Python sale a medias, que no quede Chrome suelto
-    port = None
-    for _ in range(150):  # hasta 15 s
-        try:
-            port = int(port_file.read_text().split()[0])
-            break
-        except Exception:  # noqa: BLE001
-            time.sleep(0.1)
-    try:
-        if not port:
-            raise RuntimeError("Chrome no abrió el puerto de control")
-        browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}", timeout=20000)
-        ctx = browser.contexts[0] if browser.contexts else browser.new_context()
-    except Exception:
-        _kill_tree(pid)
-        raise
-
-    def close():
-        try:
-            browser.close()
-        except Exception:  # noqa: BLE001
-            pass
-        _kill_tree(pid)
-    ctx.close = close  # el resto del código cierra con ctx.close() como antes
-    return ctx
-
-
-def _kill_leftover_chrome():
-    """Chrome del bot que quedó abierto de una ejecución que murió (no tiene a Playwright como padre)."""
-    key = f"--user-data-dir={PROFILE_DIR} "
-    try:
-        out = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout
-    except Exception:  # noqa: BLE001
-        return
-    pids = [int(l.split(None, 1)[0]) for l in out.splitlines()
-            if key in l + " " and "--type=" not in l and "Google Chrome" in l]
-    for p in pids:
-        try:
-            os.kill(p, 15)
-        except OSError:
-            pass
-    for _ in range(50):
-        alive = []
-        for p in pids:
-            try:
-                os.kill(p, 0)
-                alive.append(p)
-            except OSError:
-                pass
-        if not alive:
-            return
-        time.sleep(0.1)
-    for p in alive:
-        try:
-            os.kill(p, 9)
-        except OSError:
-            pass
-
-
-def _kill_tree(pid):
-    try:
-        os.kill(pid, 15)
-        for _ in range(30):
-            time.sleep(0.1)
-            if os.waitpid(pid, os.WNOHANG)[0]:
-                return
-        os.kill(pid, 9)
-        os.waitpid(pid, 0)
-    except (OSError, ChildProcessError):
-        pass
-
-
-def launch_ctx(pw, headless):
-    PROFILE_DIR.mkdir(parents=True, exist_ok=True)
-    try:
-        ctx = _launch_chrome_cdp(pw, headless)
-        if ctx:
-            ctx.add_cookies([{"name": "aep_usuc_f", "value": ALI_COOKIE, "domain": ".aliexpress.com", "path": "/"}])
-            return ctx
-    except Exception as e:  # noqa: BLE001
-        print("Chrome descolgado no arrancó, uso el modo clásico:", str(e)[:160], flush=True)
-    kw = {"headless": headless, "locale": "es-ES"}
-    if headless:
-        kw.update(user_agent=CHROME_UA, viewport={"width": 1366, "height": 900})
-    else:
-        kw["no_viewport"] = True
-    last = None
-    for channel in ("chrome", None):
-        try:
-            if channel:
-                ctx = pw.chromium.launch_persistent_context(str(PROFILE_DIR), channel=channel, **kw)
-            else:
-                ctx = pw.chromium.launch_persistent_context(str(PROFILE_DIR), **kw)
-            ctx.add_cookies([{"name": "aep_usuc_f", "value": ALI_COOKIE, "domain": ".aliexpress.com", "path": "/"}])
-            return ctx
-        except Exception as e:  # noqa: BLE001
-            last = e
-    raise RuntimeError(f"No pude abrir el navegador del bot ({str(last)[:120]}). "
-                       "Instala Google Chrome o ejecuta: playwright install chromium")
-
-
-class Fetcher:
-    """Descarga páginas. Reutiliza un único navegador para toda la revisión."""
-
-    def __init__(self, defaults):
-        self.timeout = defaults.get("timeout", 30)
-        self.s = requests.Session()
-        self._pw = self._ctx = self._lock = None
-        self.pre = {}  # id -> html | Exception (descargas hechas en paralelo)
-
-    @staticmethod
-    def wants_browser(watch):
-        mode, store = watch.get("render") or "auto", store_of(watch["url"])
-        return mode == "browser" or (mode == "auto" and store == "aliexpress" and has_playwright())
-
-    def prefetch(self, watches, workers=4):
-        """Descarga a la vez las webs que se leen por HTTP; las del navegador van luego en fila."""
-        todo = [w for w in watches if not self.wants_browser(w)]
-        if len(todo) < 2:
-            return
-        from concurrent.futures import ThreadPoolExecutor
-        step(f"Descargando {len(todo)} webs a la vez…")
-
-        def one(w):
-            f = Fetcher({"timeout": self.timeout})
-            try:
-                return w["id"], f.http(w["url"], store_of(w["url"]))
-            except Exception as e:  # noqa: BLE001
-                return w["id"], e
-
-        with ThreadPoolExecutor(max_workers=min(workers, len(todo))) as ex:
-            self.pre.update(dict(ex.map(one, todo)))
-
-    def http(self, url, store):
-        step("Descargando la página…")
-        cookies = {"aep_usuc_f": ALI_COOKIE} if store == "aliexpress" else None
-        r = self.s.get(url, headers=HTTP_HEADERS, timeout=self.timeout, cookies=cookies)
-        if store and r.status_code in (403, 429, 503):
-            raise Blocked(f"{STORE_NAMES[store]} ha bloqueado la petición directa (código {r.status_code})")
-        r.raise_for_status()
-        if r.encoding is None or r.encoding.lower() == "iso-8859-1":
-            r.encoding = r.apparent_encoding
-        return r.text
-
-    def _context(self):
-        if self._ctx:
-            return self._ctx
-        if not has_playwright():
-            raise RuntimeError("Esta web necesita el navegador del bot y Playwright no está instalado")
-        self._lock = open(BROWSER_LOCK, "w")
-        try:
-            fcntl.flock(self._lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            self._lock.close()
-            self._lock = None
-            raise RuntimeError("La ventana del navegador del bot está abierta: ciérrala para que pueda revisar")
-        step("Abriendo el navegador del bot (tarda unos segundos)…")
-        from playwright.sync_api import sync_playwright
-        self._pw = sync_playwright().start()
-        self._ctx = launch_ctx(self._pw, headless=True)
-        return self._ctx
-
-    def browser(self, url, store):
-        page = self._context().new_page()
-        step("Cargando la página en el navegador del bot…")
-        try:
-            try:
-                # Con tienda conocida basta con que empiece a llegar la página: luego se espera
-                # al precio o al captcha (WAIT_SEL), que es lo que importa.
-                page.goto(url, wait_until="commit" if WAIT_SEL.get(store) else "domcontentloaded", timeout=45000)
-            except Exception as e:  # noqa: BLE001
-                # Muchas tiendas no terminan nunca de «cargar» (anuncios, rastreadores). Si ya hay
-                # página, se sigue; si no, error.
-                if type(e).__name__ != "TimeoutError" or not page.url.startswith("http"):
-                    raise
-            step(f"Esperando a que {STORE_NAMES[store]} muestre el precio…" if WAIT_SEL.get(store)
-                 else "Esperando a que termine de cargar…")
-            try:
-                if WAIT_SEL.get(store):
-                    page.wait_for_selector(WAIT_SEL[store], timeout=30000)
-                else:
-                    page.wait_for_load_state("networkidle", timeout=15000)
-            except Exception:  # noqa: BLE001
-                pass
-            page.wait_for_timeout(800)
-            return page.content()
-        finally:
-            try:
-                page.close()
-            except Exception:  # noqa: BLE001
-                pass
-
-    def get(self, watch):
-        url, store = watch["url"], store_of(watch["url"])
-        mode = watch.get("render") or "auto"
-        use_browser = self.wants_browser(watch)
-        if not use_browser:
-            try:
-                pre = self.pre.pop(watch["id"], None)
-                if isinstance(pre, Exception):
-                    raise pre
-                html = pre if pre is not None else self.http(url, store)
-                detect_block(html, store)
-                return html, "http"
-            except Blocked:
-                if not (mode == "auto" and has_playwright()):
-                    raise
-        html = self.browser(url, store)
-        detect_block(html, store)
-        return html, "navegador"
-
-    def screenshot(self, url, name):
-        """Captura de la página (solo cuando hay alerta y la web lo tiene activado)."""
-        SHOTS_DIR.mkdir(parents=True, exist_ok=True)
-        path = SHOTS_DIR / f"{name}-{datetime.now():%Y%m%d-%H%M%S}.png"
-        page = self._context().new_page()
-        try:
-            step("Haciendo captura de la página…")
-            try:
-                page.goto(url, wait_until="domcontentloaded", timeout=45000)
-            except Exception as e:  # noqa: BLE001
-                if type(e).__name__ != "TimeoutError":
-                    raise
-            page.wait_for_timeout(2500)
-            page.screenshot(path=str(path), full_page=False)
-        finally:
-            try:
-                page.close()
-            except Exception:  # noqa: BLE001
-                pass
-        for old in sorted(SHOTS_DIR.glob(f"{name}-*.png"))[:-20]:  # guarda las 20 últimas por web
-            old.unlink(missing_ok=True)
-        return path
-
-    def close(self):
-        for fn in (lambda: self._ctx and self._ctx.close(), lambda: self._pw and self._pw.stop()):
-            try:
-                fn()
-            except Exception:  # noqa: BLE001
-                pass
-        if self._lock:
-            fcntl.flock(self._lock, fcntl.LOCK_UN)
-            self._lock.close()
-        self._pw = self._ctx = self._lock = None
+        prods = catalogo.as_watches()
+    except Exception as e:  # noqa: BLE001  (una base de datos rota no debe tumbar las Páginas)
+        print("Productos: no puedo leer la base de datos:", e, flush=True)
+        prods = []
+    return [dict(w, module="config") for w in cfg["watches"]] + prods
+
+
+def find_watch(wid, cfg=None):
+    return next((w for w in all_watches(cfg) if w["id"] == wid), None)
 
 
 # ================================================================ revisión
 def check(watch, prev, fetcher):
-    """Devuelve dict: value, state, alert(título, detalle)|None, note, price, currency, available, title, via."""
-    kind = "product" if watch.get("type") == "price" else watch.get("type", "change")
-    store = store_of(watch["url"])
-    html, via = fetcher.get(watch)
-    out = {"via": via, "price": None, "currency": None, "available": None, "title": None, "alert": None}
-
-    if kind == "product":
-        info = extract_product(html, watch["url"], store, watch.get("selector"))
-        if info["price"] is None and via == "http" and (watch.get("render") or "auto") == "auto" and has_playwright():
-            html = fetcher.browser(watch["url"], store)
-            detect_block(html, store)
-            via = out["via"] = "navegador"
-            info = extract_product(html, watch["url"], store, watch.get("selector"))
-        out.update(info)
-        price, avail = info["price"], info["available"]
-        if price is None and avail is not False:
-            raise RuntimeError("No encuentro el precio. Indica el selector CSS del precio en «Opciones avanzadas».")
-        old, was, low, high = prev.get("price"), prev.get("available"), prev.get("min"), prev.get("max")
-        cur = info["currency"] or prev.get("currency")
-        nums = [x for x in (low, price) if x is not None]
-        new = {"price": price if price is not None else old, "available": avail, "title": info["title"],
-               "currency": cur, "min": min(nums) if nums else None,
-               "max": max([x for x in (high, price) if x is not None]) if (high or price) else None}
-        reasons, title = [], None
-        if price is not None:
-            below = watch.get("below")
-            if below not in (None, "") and price <= float(below) and (old is None or old > float(below)):
-                reasons.append(f"Precio {money(price, cur)} por debajo de tu objetivo ({money(float(below), cur)})")
-            drop = watch.get("drop_percent")
-            if drop not in (None, "") and old and price <= old * (1 - float(drop) / 100):
-                reasons.append(f"Baja un {100 * (old - price) / old:.0f}%: de {money(old, cur)} a {money(price, cur)}")
-            if watch.get("notify_min") and low is not None and price < low:
-                reasons.append(f"Mínimo histórico: {money(price, cur)} (antes {money(low, cur)})")
-            if watch.get("any_change") and old is not None and price != old and not reasons:
-                reasons.append(f"El precio cambia de {money(old, cur)} a {money(price, cur)}")
-            if reasons:
-                title = "Oferta" if old is None or price < old else "Cambio de precio"
-        if watch.get("notify_stock", True) and was is False and avail is True:
-            reasons.append("Vuelve a haber stock")
-            title = title or "Vuelve el stock"
-        out["value"] = (money(price, cur) if price is not None else "Sin precio") + (" · sin stock" if avail is False else "")
-        if "price" not in prev:
-            out["note"] = "primera lectura (referencia)"
-        elif price is None or price == old:
-            out["note"] = "sin cambios" if avail == was else ("sin stock" if avail is False else "stock cambia")
-        else:
-            out["note"] = f"antes {money(old, cur)}"
-        out["state"] = new
-        if reasons:
-            out["alert"] = (title, " · ".join(reasons))
-        return out
-
-    text, page_title = extract_text(html, watch.get("selector"), watch.get("ignore"))
-    out["title"] = page_title
-    if kind == "change":
-        h = hashlib.sha256(text.encode()).hexdigest()
-        out["state"], out["value"] = {"hash": h, "text": text, "title": page_title}, text[:240]
-        if "hash" not in prev:
-            out["note"] = "primera lectura (referencia)"
-        elif h == prev["hash"]:
-            out["note"] = "sin cambios"
-        else:
-            out["note"] = "CAMBIO"
-            out["alert"] = ("Cambio detectado", describe_diff(prev.get("text", ""), text))
-        return out
-
-    if kind == "keyword":
-        low_text = text.lower()
-        appears = [k for k in watch.get("appears", []) if k.lower() in low_text]
-        gone = [k for k in watch.get("disappears", []) if k.lower() not in low_text]
-        out["state"] = {"appears": appears, "gone": gone, "title": page_title}
-        parts = []
-        if watch.get("appears"):
-            parts.append("aparecen: " + (", ".join(appears) or "ninguna"))
-        if watch.get("disappears"):
-            parts.append("ya no están: " + (", ".join(gone) or "ninguna"))
-        out["value"] = " · ".join(parts)
-        if "appears" not in prev:
-            out["note"] = "primera lectura (referencia)"
-            return out
-        reasons = [f"Aparece «{k}»" for k in appears if k not in prev["appears"]]
-        reasons += [f"Desaparece «{k}»" for k in gone if k not in prev["gone"]]
-        out["note"] = "CAMBIO" if reasons else "sin cambios"
-        if reasons:
-            out["alert"] = ("Palabra clave", " · ".join(reasons))
-        return out
-
-    raise RuntimeError(f"Tipo desconocido: {kind}")
-
-
-# ================================================================ avisos y registros
-def app_running():
-    """¿Está abierta la app (ventana o barra de menús)? Tiene el candado .app.lock."""
-    try:
-        with open(APP_LOCK, "a") as f:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            fcntl.flock(f, fcntl.LOCK_UN)
-            return False
-    except OSError:
-        return True
-
-
-def notify_desktop(title, message, url=None, force=False):
-    if not force and in_quiet(load_config()):
-        print(f"[silencio] {title}: {message}", flush=True)
-        return
-    if IS_MAC and app_running():  # la app las enseña como notificaciones nativas (clic = abre la web)
-        try:
-            with open(NOTIFY_QUEUE, "a") as f:
-                f.write(json.dumps({"title": title, "message": message[:300], "url": url}, ensure_ascii=False) + "\n")
-            return
-        except OSError:
-            pass
-    notify_legacy(title, message, url)
-
-
-def notify_legacy(title, message, url=None):
-    try:
-        if IS_MAC:
-            tn = shutil.which("terminal-notifier") or next(
-                (p for p in ("/opt/homebrew/bin/terminal-notifier", "/usr/local/bin/terminal-notifier")
-                 if os.path.exists(p)), None)
-            if tn:  # notificación clicable que abre la web
-                subprocess.run([tn, "-title", title, "-message", message[:220], "-sound", "Glass",
-                                "-group", "webwatch"] + (["-open", url] if url else []), check=False, timeout=10)
-                return
-            esc = lambda s: s.replace("\\", "\\\\").replace('"', '\\"')  # noqa: E731
-            subprocess.run(["osascript", "-e", f'display notification "{esc(message[:220])}" '
-                                               f'with title "{esc(title)}" sound name "Glass"'],
-                           check=False, timeout=10)
-        else:
-            subprocess.run(["notify-send", title, message[:220]], check=False, timeout=10)
-    except (FileNotFoundError, subprocess.TimeoutExpired):
-        print(f"[notificación] {title}: {message}")
-
-
-def telegram_send(cfg, text, photo=None, silent=False):
-    tg, tok = cfg.get("telegram", {}), tg_token(cfg)
-    if not tok or not tg.get("chat_id"):
-        raise RuntimeError("Falta el token o el chat ID de Telegram")
-    data = {"chat_id": tg["chat_id"], "text": text[:4000], "disable_web_page_preview": "true"}
-    if silent or in_quiet(cfg):
-        data["disable_notification"] = "true"  # horas de silencio: llega sin sonar
-    if photo and Path(photo).exists():
-        with open(photo, "rb") as f:
-            r = requests.post(f"https://api.telegram.org/bot{tok}/sendPhoto", timeout=40,
-                              data={"chat_id": tg["chat_id"], "caption": text[:1000],
-                                    "disable_notification": data.get("disable_notification", "false")},
-                              files={"photo": f})
-    else:
-        r = requests.post(f"https://api.telegram.org/bot{tok}/sendMessage", data=data, timeout=20)
-    if not r.ok:
-        try:
-            desc = r.json().get("description", r.text)
-        except ValueError:
-            desc = r.text
-        raise RuntimeError(f"Telegram: {desc[:150]}")
-
-
-def notify_telegram(cfg, text, photo=None):
-    if cfg.get("telegram", {}).get("enabled"):
-        try:
-            telegram_send(cfg, text, photo=photo)
-        except Exception as e:  # noqa: BLE001
-            print("Telegram error:", e)
-
-
-CSV_HEAD = ["fecha", "web", "tipo", "estado", "valor", "precio", "moneda", "disponible", "titulo",
-            "nota", "detalle", "via", "url"]
-
-
-def log_csv(cfg, res):
-    c = cfg["csv"]
-    if not c.get("enabled", True):
-        return
-    path = csv_path(cfg)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    new = not path.exists()
-    delim = c.get("delimiter") or ";"
-    price = res.get("price")
-    price = "" if price is None else (f"{price:.2f}".replace(".", ",") if delim == ";" else f"{price:.2f}")
-    with open(path, "a", newline="", encoding="utf-8-sig" if new else "utf-8") as f:
-        w = csv.writer(f, delimiter=delim)
-        if new:
-            w.writerow(CSV_HEAD)
-        w.writerow([res["t"], res["name"], res["type"], res["status"], res.get("value", ""), price,
-                    res.get("currency") or "", {True: "si", False: "no"}.get(res.get("available"), ""),
-                    res.get("title") or "", res.get("note", ""), (res.get("detail") or "").replace("\n", " | "),
-                    res.get("via", ""), res["url"]])
+    """Devuelve dict: value, state, alert(título, detalle)|None, note, price, currency, available, title, via.
+    Los precios los lee el módulo Productos; los cambios y palabras, el módulo Páginas."""
+    if watch.get("type") in ("product", "price"):
+        from productos.vigilancia import check_price
+        return check_price(watch, prev, fetcher)
+    return paginas.check_page(watch, prev, fetcher)
 
 
 # ================================================================ ejecución
@@ -1108,11 +114,12 @@ def run_checks(ids=None):
         raise Busy("Ya hay una revisión en curso; espera unos segundos")
     fetcher = None
     try:
+        productos_listos()
         cfg = load_config()
         defaults = cfg["defaults"]
         state = load_json(STATE_PATH, {})
         history = load_json(HISTORY_PATH, [])
-        watches = [w for w in cfg["watches"]
+        watches = [w for w in all_watches(cfg)
                    if (ids is None and w.get("enabled", True)) or (ids is not None and w["id"] in ids)]
         fetcher = Fetcher(defaults)
         results, renamed = [], False
@@ -1123,17 +130,22 @@ def run_checks(ids=None):
             progress(i=i + 1, name=w["name"], url=w["url"], step="Empezando…")
             st = state.setdefault(w["id"], {})
             res = {"t": now(), "id": w["id"], "name": w["name"], "url": w["url"],
-                   "type": w.get("type", "change"), "detail": "", "price": None}
+                   "type": w.get("type", "change"), "module": module_of(w), "detail": "", "price": None}
             try:
                 r = check(w, st.get("data", {}), fetcher)
                 st["data"], st["errors"] = r["state"], 0
-                if r.get("price") is not None:
+                if r.get("price") is not None and in_db(w):
+                    catalogo.record_price(w["id"], res["t"], r["price"], r["currency"], r["available"])
+                elif r.get("price") is not None:
                     st["prices"] = (st.get("prices") or [])[-499:] + [[res["t"], r["price"]]]
                 st.pop("blocked", None)
                 if w.get("auto_name") and r.get("title"):
                     w["name"] = res["name"] = r["title"][:70]
                     w.pop("auto_name", None)
-                    renamed = True
+                    if in_db(w):
+                        catalogo.rename(w["id"], w["name"])
+                    else:
+                        renamed = True
                 res.update(status="ALERTA" if r["alert"] else "OK", value=r["value"], note=r["note"],
                            price=r["price"], currency=r["currency"], available=r["available"],
                            title=r["title"], via=r["via"])
@@ -1209,7 +221,7 @@ def run_checks(ids=None):
 def due_ids(cfg=None, state=None):
     cfg = cfg or load_config()
     state = state if state is not None else load_json(STATE_PATH, {})
-    return [w["id"] for w in cfg["watches"] if w.get("enabled", True) and is_due(w, state.get(w["id"], {}), cfg)]
+    return [w["id"] for w in all_watches(cfg) if w.get("enabled", True) and is_due(w, state.get(w["id"], {}), cfg)]
 
 
 # ================================================================ comandos de Telegram
@@ -1222,7 +234,7 @@ TG_HELP = ("Comandos de WebWatch:\n/estado · cómo está cada web\n/revisar · 
 def _tg_status():
     cfg, state = load_config(), load_json(STATE_PATH, {})
     lines = ["👁 WebWatch" + (" · ⏸ en pausa" if cfg.get("paused") else "")]
-    for i, w in enumerate(cfg["watches"], 1):
+    for i, w in enumerate(all_watches(cfg), 1):
         st = state.get(w["id"], {})
         last = st.get("last") or {}
         icon = "⏸" if not w.get("enabled", True) else ("🧩" if st.get("blocked") else
@@ -1236,7 +248,7 @@ def _tg_status():
 def _tg_handle(cfg, text):
     parts = text.strip().split()
     cmd = parts[0].split("@")[0].lower() if parts else ""
-    watches = cfg["watches"]
+    watches = all_watches(cfg)
 
     def pick_watch(n):
         try:
@@ -1268,11 +280,14 @@ def _tg_handle(cfg, text):
         price = parse_price(parts[2])
         if price is None:
             return f"«{parts[2]}» no es un precio"
-        fresh = load_config()
-        for x in fresh["watches"]:
-            if x["id"] == w["id"]:
-                x["below"] = price
-        save_config(fresh)
+        if in_db(w):
+            catalogo.set_target(w["id"], price)
+        else:
+            fresh = load_config()
+            for x in fresh["watches"]:
+                if x["id"] == w["id"]:
+                    x["below"] = price
+            save_config(fresh)
         return f"🎯 Te aviso si «{w['name'][:40]}» baja de {money(price)}"
     if cmd == "/pausa":
         fresh = load_config()
@@ -1608,7 +623,7 @@ MASK = "••••"
 
 
 def public_cfg(cfg):
-    c = {k: _copy(v) for k, v in cfg.items() if k != "watches"}
+    c = {k: _copy(v) for k, v in cfg.items() if k not in ("watches", "migrated")}
     tok = tg_token(cfg)
     c["telegram"]["token"] = (MASK + tok[-4:]) if tok else ""
     c["csv_full_path"] = str(csv_path(cfg))
@@ -1618,7 +633,9 @@ def public_cfg(cfg):
 def state_etag():
     """Cambia solo si cambia algún archivo de datos (o pasa un minuto, por los «hace X min»)."""
     parts = [VERSION, str(int(time.time() // 60))]
-    for f in (CONFIG_PATH, STATE_PATH, HISTORY_PATH, UI_PATH, agent_path(LABEL), agent_path(LABEL_MENUBAR)):
+    db = catalogo_db_path()
+    for f in (CONFIG_PATH, STATE_PATH, HISTORY_PATH, UI_PATH, db, db.with_name(db.name + "-wal"),
+              agent_path(LABEL), agent_path(LABEL_MENUBAR)):
         try:
             parts.append(str(f.stat().st_mtime_ns))
         except OSError:
@@ -1633,8 +650,8 @@ def choose_file_mac(prompt):
 
 
 def export_watches():
-    cfg = load_config()
-    keep = [{k: v for k, v in w.items() if k != "auto_name"} for w in cfg["watches"]]
+    drop = ("auto_name", "module", "product_id", "listing_id", "shop", "status")
+    keep = [{k: v for k, v in w.items() if k not in drop} for w in all_watches()]
     out = Path.home() / "Downloads" / f"webwatch-webs-{datetime.now():%Y%m%d}.json"
     out.parent.mkdir(exist_ok=True)
     save_json(out, {"webwatch": VERSION, "exported": now(), "watches": keep})
@@ -1648,8 +665,8 @@ def import_watches(path):
     if not isinstance(items, list):
         raise ValueError("Ese archivo no es una exportación de WebWatch")
     cfg = load_config()
-    have = {w["url"] for w in cfg["watches"]}
-    ids = {w["id"] for w in cfg["watches"]}
+    have = {w["url"] for w in all_watches(cfg)}
+    ids = {w["id"] for w in all_watches(cfg)}
     added = 0
     for raw in items:
         try:
@@ -1658,7 +675,10 @@ def import_watches(path):
             continue
         if w["url"] in have:
             continue
-        cfg["watches"].append(w)
+        if is_product(w):
+            catalogo.save_watch(w)
+        else:
+            cfg["watches"].append(w)
         have.add(w["url"])
         ids.add(w["id"])
         added += 1
@@ -1675,13 +695,22 @@ def build_view():
     for h in hist:
         by.setdefault(h["id"], []).append(h)
     watches = []
-    for w in cfg["watches"]:
+    allw = all_watches(cfg)
+    try:
+        db_prices = catalogo.prices_of([w["id"] for w in allw if in_db(w)])
+    except Exception as e:  # noqa: BLE001
+        print("Productos: no puedo leer los precios:", e, flush=True)
+        db_prices = {}
+    for w in allw:
         st, hs = state.get(w["id"], {}), by.get(w["id"], [])
         data = st.get("data", {})
-        prices = (st.get("prices") or [[h["t"], h["price"]] for h in hs if h.get("price") is not None])[-120:]
+        if in_db(w):
+            prices = db_prices.get(w["id"]) or []
+        else:
+            prices = (st.get("prices") or [[h["t"], h["price"]] for h in hs if h.get("price") is not None])[-120:]
         last = st.get("last")
         nxt = fmt_ts(ts(last["t"]) + retry_interval(w, st, cfg)) if last else None
-        watches.append(dict(w, store=store_of(w["url"]), last=last, errors=st.get("errors", 0), prices=prices,
+        watches.append(dict(w, section=module_of(w), store=store_of(w["url"]), last=last, errors=st.get("errors", 0), prices=prices,
                             min=data.get("min"), max=data.get("max"), currency=data.get("currency"),
                             available=data.get("available"), title=data.get("title"),
                             last_alert=st.get("last_alert"), last_change=st.get("last_change"), next=nxt,
@@ -1689,7 +718,8 @@ def build_view():
                             checks=len(hs)))
     alerts = [h for h in hist if h.get("status") == "ALERTA"]
     today = now()[:10]
-    lasts = [s["last"]["t"] for s in state.values() if s.get("last")]
+    ids = {w["id"] for w in watches}
+    lasts = [s["last"]["t"] for k, s in state.items() if s.get("last") and k in ids]
     nexts = [w["next"] for w in watches if w.get("enabled", True) and w["next"]]
     return {"config": public_cfg(cfg), "watches": watches, "history": hist[-500:][::-1],
             "unseen": sum(1 for h in alerts if h["t"] > seen),
@@ -1906,28 +936,36 @@ class Handler(BaseHTTPRequestHandler):
         cfg = load_config()
         if path == "/api/watch":
             w = clean_watch(b)
-            ws = cfg["watches"]
-            idx = next((i for i, x in enumerate(ws) if x["id"] == w["id"]), None)
-            if idx is None:
-                ws.append(w)
-            else:
-                old = ws[idx]
-                if (old.get("url"), old.get("selector"), old.get("type")) != (w["url"], w["selector"], w["type"]):
-                    st = load_json(STATE_PATH, {})
-                    st.pop(w["id"], None)  # cambia lo que se vigila: nueva referencia
-                    save_json(STATE_PATH, st)
-                ws[idx] = w
+            old = find_watch(w["id"], cfg)
+            if old and (old.get("url"), old.get("selector"), old.get("type")) != (w["url"], w["selector"], w["type"]):
+                st = load_json(STATE_PATH, {})
+                st.pop(w["id"], None)  # cambia lo que se vigila: nueva referencia
+                save_json(STATE_PATH, st)
+            if is_product(w):  # precios → Productos (si antes era una página, sale de config.json)
+                cfg["watches"] = [x for x in cfg["watches"] if x["id"] != w["id"]]
+                catalogo.save_watch(w)
+            else:  # cambios y palabras → Páginas (si antes era un producto, sale del catálogo)
+                if old and in_db(old):
+                    catalogo.delete(w["id"])
+                ws = cfg["watches"]
+                idx = next((i for i, x in enumerate(ws) if x["id"] == w["id"]), None)
+                if idx is None:
+                    ws.append(w)
+                else:
+                    ws[idx] = w
             save_config(cfg)
             return {"ok": True, "id": w["id"]}
         if path == "/api/watch/delete":
+            catalogo.delete(b.get("id"))
             cfg["watches"] = [w for w in cfg["watches"] if w["id"] != b.get("id")]
             save_config(cfg)
             return {"ok": True}
         if path == "/api/watch/toggle":
-            for w in cfg["watches"]:
-                if w["id"] == b.get("id"):
-                    w["enabled"] = not w.get("enabled", True)
-            save_config(cfg)
+            if not catalogo.toggle(b.get("id")):
+                for w in cfg["watches"]:
+                    if w["id"] == b.get("id"):
+                        w["enabled"] = not w.get("enabled", True)
+                save_config(cfg)
             return {"ok": True}
         if path == "/api/watch/reset":
             st = load_json(STATE_PATH, {})
@@ -2065,6 +1103,7 @@ def ping():
 
 
 def serve_forever(idle=True):
+    productos_listos()
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     srv.daemon_threads = True
     if idle:  # en modo navegador se apaga solo tras 20 min sin uso
@@ -2193,7 +1232,7 @@ def recheck_blocked(url):
     """Tras resolver el captcha, el permiso dura poco: revisa ya las webs bloqueadas de esa tienda."""
     store, host = store_of(url), urlparse(url).netloc
     state = load_json(STATE_PATH, {})
-    ids = [w["id"] for w in load_config()["watches"]
+    ids = [w["id"] for w in all_watches()
            if state.get(w["id"], {}).get("blocked")
            and ((store and store_of(w["url"]) == store) or urlparse(w["url"]).netloc == host)]
     if not ids:
@@ -2223,6 +1262,9 @@ def main():
     b.add_argument("url")
     b.add_argument("--pick", choices=["product", "change", "keyword"])
     b.set_defaults(f=cmd_browser)
+    mg = sub.add_parser("migrate", help="pasa los vigilantes de precio a Productos (o --revert para deshacerlo)")
+    mg.add_argument("--revert", action="store_true")
+    mg.set_defaults(f=lambda a: print(migracion.revert() if a.revert else migracion.migrate()))
     args = ap.parse_args()
     (args.f if args.cmd else cmd_ui)(args)
 

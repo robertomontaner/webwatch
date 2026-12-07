@@ -1,4 +1,4 @@
-# 👁 WebWatch 2.5 para Mac
+# 👁 WebWatch 3.0 para Mac
 
 Vigila páginas web y te avisa cuando cambian: el estado de la obra de tu piso, ofertas en Amazon o AliExpress, stock... Funciona **sin IA**: solo aplica las reglas que tú le pones. Todo se queda en tu Mac.
 
@@ -23,10 +23,11 @@ Si abres la app desde el .dmg o desde Descargas, te ofrece copiarse ella sola a 
 
 ## Dónde verlo
 
-- **Ventana:** muestra tus webs con su estado. En los productos verás el precio, la variación y un gráfico. Haz clic en una web para ver el detalle y su historial.
+- **Ventana:** dos secciones. **Páginas** reúne las webs que vigilas por cambios o palabras; **Productos**, los precios (con su variación y un gráfico). Haz clic en cualquiera para ver el detalle y su historial.
+- **Productos y sus precios** se guardan en `productos.db`. Al pasar a la 3.0, los vigilantes de precio que tenías se mueven solos a Productos, con su historial; antes se hace una copia en `backups/`. Para deshacerlo: `webwatch.py migrate --revert`.
 - **Barra de menús (👁):** muestra las últimas alertas (clic para abrir la web), un botón para revisar ahora, otro para pausar y acceso al CSV. Mientras revisa, enseña qué está haciendo. Si cierras la ventana, la app sigue aquí.
 - **Dock:** muestra un número rojo con las alertas sin ver. Con clic derecho tienes «Revisar ahora» y «Añadir web».
-- **Menús de arriba:** Archivo (⌘N añadir, ⌘R revisar), Visualización (⌘1, ⌘2, ⌘3), Ajustes (⌘,) y los demás menús habituales de un Mac.
+- **Menús de arriba:** Archivo (⌘N añadir, ⌘R revisar), Visualización (⌘1 Páginas, ⌘2 Productos, ⌘3 Historial, ⌘4 Ajustes), Ajustes (⌘,) y los demás menús habituales de un Mac.
 
 ## Qué puede vigilar
 

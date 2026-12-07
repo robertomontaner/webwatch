@@ -183,7 +183,8 @@ kbd{font:11px -apple-system,system-ui;background:var(--chip);border:1px solid va
 <aside>
   <div class="brand"><div class="logo"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3" fill="#fff"/></svg></div>
     <div><b>WebWatch</b><small id="ver">sin IA · local</small></div></div>
-  <button class="nav on" data-tab="webs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18"/></svg><span class="lbl">Webs</span><span class="n" id="nWebs"></span></button>
+  <button class="nav on" data-tab="webs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18"/></svg><span class="lbl">Páginas</span><span class="n" id="nWebs"></span></button>
+  <button class="nav" data-tab="prod"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg><span class="lbl">Productos</span><span class="n" id="nProd"></span></button>
   <button class="nav" data-tab="hist"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg><span class="lbl">Historial</span><span class="n" id="nUnseen"></span></button>
   <button class="nav" data-tab="set"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span class="lbl">Ajustes</span></button>
   <div class="grow"></div>
@@ -195,11 +196,11 @@ kbd{font:11px -apple-system,system-ui;background:var(--chip);border:1px solid va
 <div class="wrap">
   <!-- WEBS -->
   <section id="tab-webs">
-    <div class="top"><h2>Webs vigiladas</h2>
+    <div class="top"><h2 id="secTitle">Páginas vigiladas</h2>
       <div class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="q" type="text" placeholder="Buscar…  ( / )"></div>
-      <button class="btn p" id="add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M12 5v14M5 12h14"/></svg>Añadir web</button></div>
+      <button class="btn p" id="add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M12 5v14M5 12h14"/></svg><span id="addLbl">Añadir página</span></button></div>
     <div class="stats">
-      <div class="stat"><div class="k">Webs activas</div><div class="v" id="sWebs">0</div></div>
+      <div class="stat"><div class="k" id="sWebsK">Páginas activas</div><div class="v" id="sWebs">0</div></div>
       <div class="stat"><div class="k">Alertas hoy</div><div class="v" id="sAlerts">0</div></div>
       <div class="stat"><div class="k">Última revisión</div><div class="v" id="sLast">—</div></div>
       <div class="stat"><div class="k">Próxima revisión</div><div class="v" id="sNext">—</div></div>
@@ -366,13 +367,21 @@ let lastTag=null;
 async function load(){
   const r=await fetch('/api/state');if(!r.ok)throw new Error('Error '+r.status);const tag=r.headers.get('ETag');
   if(tag&&tag===lastTag&&S)return;lastTag=tag;S=await r.json();render();
-  if(S.unseen&&!document.hidden&&(tab==='hist'||tab==='webs')){api('/api/seen',{}).catch(()=>{})}
+  if(S.unseen&&!document.hidden&&(tab==='hist'||tab==='webs'||tab==='prod')){api('/api/seen',{}).catch(()=>{})}
 }
 function render(){renderSide();renderWebs();renderHist();renderSettings();if(openId)renderDrawer()}
 
+/* Páginas (cambios y palabras) y Productos (precios) comparten la misma lista, filtrada por sección */
+const SEC={webs:{sec:'paginas',title:'Páginas vigiladas',add:'Añadir página',k:'Páginas activas',type:'change',
+    empty:['Aún no vigilas ninguna página','Pega el enlace del estado de tu obra, una web que cambie o una palabra que esperas que aparezca…','Añadir la primera']},
+  prod:{sec:'productos',title:'Productos vigilados',add:'Añadir producto',k:'Productos activos',type:'product',
+    empty:['Aún no vigilas ningún producto','Pega el enlace de un producto de Amazon, AliExpress o casi cualquier tienda y te aviso cuando baje de precio.','Añadir el primero']}};
+const curSec=()=>SEC[tab]||SEC.webs;
+const secW=s=>S.watches.filter(w=>w.section===s);
 function renderSide(){
-  const c=S.config,active=S.watches.filter(w=>w.enabled!==false);
-  $('#nWebs').textContent=active.length||'';
+  const c=S.config,on1=w=>w.enabled!==false;
+  $('#nWebs').textContent=secW('paginas').filter(on1).length||'';
+  $('#nProd').textContent=secW('productos').filter(on1).length||'';
   const u=$('#nUnseen');u.textContent=S.unseen||'';u.className='n'+(S.unseen?' hot':'');
   const on=!c.paused&&(!S.schedule.supported||S.schedule.installed);
   $('#pulse').className='pulse'+(on?'':' off');
@@ -383,20 +392,22 @@ function renderSide(){
 function fmtH(h){h=+h;return h<1?`cada ${h*60} min`:h===1?'cada hora':h===24?'cada día':`cada ${h} h`}
 
 function renderWebs(){
-  const q=$('#q').value.trim().toLowerCase(),ws=S.watches.filter(w=>!q||(w.name+' '+w.url+' '+(w.title||'')).toLowerCase().includes(q));
-  const active=S.watches.filter(w=>w.enabled!==false);
-  $('#sWebs').innerHTML=`${active.length}<small> de ${S.watches.length}</small>`;
+  const C=curSec(),all=secW(C.sec);
+  $('#secTitle').textContent=C.title;$('#addLbl').textContent=C.add;$('#sWebsK').textContent=C.k;
+  const q=$('#q').value.trim().toLowerCase(),ws=all.filter(w=>!q||(w.name+' '+w.url+' '+(w.title||'')).toLowerCase().includes(q));
+  const active=all.filter(w=>w.enabled!==false);
+  $('#sWebs').innerHTML=`${active.length}<small> de ${all.length}</small>`;
   $('#sAlerts').textContent=S.alerts_today;
   $('#sLast').innerHTML=S.last_run?(x=>x[0].toUpperCase()+x.slice(1))(hace(S.last_run)):'—';
   $('#sNext').textContent=S.config.paused?'En pausa':(S.next_run?until(S.next_run).replace(/^en /,'En '):'—');
   let b='';
   if(S.schedule.supported&&!S.schedule.installed)b+=`<div class="banner warn">⏸ La revisión automática no está instalada.<button class="btn sm" data-auto-on>Activar</button></div>`;
   else if(S.config.paused)b+=`<div class="banner warn">⏸ La revisión automática está en pausa.<button class="btn sm" data-auto-on>Reanudar</button></div>`;
-  S.watches.filter(w=>w.blocked&&w.enabled!==false).forEach(w=>b+=`<div class="banner err">🧩 <b>${esc(w.name)}</b>: la tienda pide captcha.<button class="btn sm" data-bot="${esc(w.url)}">Resolver</button></div>`);
+  all.filter(w=>w.blocked&&w.enabled!==false).forEach(w=>b+=`<div class="banner err">🧩 <b>${esc(w.name)}</b>: la tienda pide captcha.<button class="btn sm" data-bot="${esc(w.url)}">Resolver</button></div>`);
   if(!S.config.telegram.enabled&&S.watches.length)b+=`<div class="banner">💬 ¿Quieres las alertas en el móvil? Conecta Telegram en 1 minuto.<button class="btn sm" data-go="set">Configurar</button></div>`;
   $('#banners').innerHTML=b;
   const L=$('#list');
-  if(!S.watches.length){L.innerHTML=`<div class="empty"><div style="font-size:34px">👀</div><h3>Aún no vigilas ninguna web</h3><p>Pega el enlace del estado de tu obra, un producto de Amazon o AliExpress…</p><button class="btn p" data-add>Añadir la primera</button></div>`;return}
+  if(!all.length){L.innerHTML=`<div class="empty"><div style="font-size:34px">${C.sec==='productos'?'🏷️':'👀'}</div><h3>${C.empty[0]}</h3><p>${C.empty[1]}</p><button class="btn p" data-add>${C.empty[2]}</button></div>`;return}
   if(!ws.length){L.innerHTML='<div class="empty">Nada coincide con la búsqueda</div>';return}
   L.innerHTML=ws.map(w=>{const l=w.last||{},off=w.enabled===false;let chips=`<span class="chip">${TYPES[w.type]||w.type}</span>`;
     if(off)chips+='<span class="chip">pausada</span>';else if(l.status==='ERROR')chips+='<span class="chip err">error</span>';
@@ -451,7 +462,8 @@ $('#tgDetect').onclick=e=>busy(e.currentTarget,async()=>{await saveSettings(true
 $('#tgTest').onclick=e=>busy(e.currentTarget,async()=>{await saveSettings(true);await api('/api/telegram/test',{})},'Mensaje enviado: mira Telegram');
 
 /* ---- navegación */
-function gotoTab(t){tab=t;$$('.nav').forEach(b=>b.classList.toggle('on',b.dataset.tab===t));['webs','hist','set'].forEach(x=>$('#tab-'+x).classList.toggle('hide',x!==t));
+function gotoTab(t){tab=t;const sec=t==='prod'?'webs':t;$$('.nav').forEach(b=>b.classList.toggle('on',b.dataset.tab===t));['webs','hist','set'].forEach(x=>$('#tab-'+x).classList.toggle('hide',x!==sec));
+  if(S&&sec==='webs'){$('#q').value='';renderWebs()}
   if(t==='set'){filled=false;renderSettings()}if(t==='hist'&&S&&S.unseen)api('/api/seen',{}).then(load)}
 $$('.nav').forEach(b=>b.onclick=()=>gotoTab(b.dataset.tab));
 $('#autoBox').onclick=()=>gotoTab('set');
@@ -574,8 +586,9 @@ function syncDlg(){const t=ftype(),st=storeOf($('#fUrl').value);
   const s=$('#fStore');s.classList.toggle('on',!!st);if(st)s.querySelector('span').textContent=`${st==='amazon'?'Amazon':'AliExpress'} detectado: encuentro el precio, el título y el stock automáticamente.`}
 $$('input[name=ftype]').forEach(r=>r.onchange=syncDlg);
 $('#fUrl').addEventListener('input',()=>{if(storeOf($('#fUrl').value)){const r=$('input[name=ftype][value=product]');if(!r.checked){r.checked=true}}syncDlg()});
-function openDlg(id){editing=id||null;const w=id?S.watches.find(x=>x.id===id):{type:'change',notify_stock:true,render:'auto'};
-  $('#dTitle').textContent=id?'Editar web':'Añadir web';
+function openDlg(id,type){editing=id||null;const w=id?S.watches.find(x=>x.id===id):{type:type||curSec().type,notify_stock:true,render:'auto'};
+  const isP=w.type==='product'||w.type==='price';
+  $('#dTitle').textContent=(id?'Editar ':'Añadir ')+(isP?'producto':'página');
   $('#fUrl').value=w.url||'';$('#fName').value=w.name||'';$(`input[name=ftype][value=${w.type==='price'?'product':(w.type||'change')}]`).checked=true;
   $('#fInt').value=w.interval?String(w.interval):'';$('#fBelow').value=w.below??'';$('#fDrop').value=w.drop_percent??'';
   $('#fMin').checked=!!w.notify_min;$('#fStock').checked=w.notify_stock!==false;$('#fAny').checked=!!w.any_change;
@@ -600,7 +613,8 @@ $('#fTest').onclick=async e=>{const P=$('#fPrev'),b=e.currentTarget;P.className=
     P.innerHTML=ftype()==='product'?`<div class="pt">${esc(r.title||'Producto')}</div><div class="pp">${money(r.price,r.currency)}</div><div class="sub">${r.available===true?'✅ Hay stock':r.available===false?'❌ Sin stock':'Stock desconocido'} · leído con ${esc(r.via)}</div>`
       :`<div class="pt">✅ Esto es lo que ve el bot</div><div class="sub" style="white-space:normal;margin-top:4px">${esc((r.value||'(vacío)').slice(0,400))}</div><div class="sub">leído con ${esc(r.via)}</div>`}
   catch(x){P.className='preview on bad';P.innerHTML=esc(x.message)+(x.blocked?` <button class="btn sm" data-bot="${esc($('#fUrl').value)}" style="margin-left:6px">Resolver en el navegador del bot</button>`:'')}finally{b.disabled=false}};
-$('#fSave').onclick=e=>busy(e.currentTarget,async()=>{await api('/api/watch',formData());$('#dlg').close();await load()},editing?'Cambios guardados':'Añadida. La primera lectura será la referencia.');
+$('#fSave').onclick=e=>busy(e.currentTarget,async()=>{const d=formData();await api('/api/watch',d);$('#dlg').close();await load();
+  const want=d.type==='product'?'prod':'webs';if((tab==='webs'||tab==='prod')&&tab!==want)gotoTab(want)},editing?'Cambios guardados':'Añadida. La primera lectura será la referencia.');
 
 /* ---- teclado */
 document.addEventListener('keydown',e=>{const typing=['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)||document.querySelector('dialog[open]');
@@ -613,7 +627,7 @@ document.addEventListener('keydown',e=>{const typing=['INPUT','TEXTAREA','SELECT
 
 /* ---- arranque */
 window.gotoTab=gotoTab;window.openDlg=openDlg;window.load=load;window.runAll=runAll;
-load().then(()=>{const h=location.hash.slice(1);if(h==='add')openDlg();else if(h==='upd'){gotoTab('set');checkUpd(true)}else if(['webs','hist','set'].includes(h))gotoTab(h);if(h!=='upd')checkUpd(false)}).catch(e=>toast('No conecto con WebWatch: '+e.message,true));
+load().then(()=>{const h=location.hash.slice(1);if(h==='add')openDlg();else if(h==='upd'){gotoTab('set');checkUpd(true)}else if(['webs','prod','hist','set'].includes(h))gotoTab(h);if(h!=='upd')checkUpd(false)}).catch(e=>toast('No conecto con WebWatch: '+e.message,true));
 setInterval(()=>{if(!document.hidden&&!document.querySelector('dialog[open]'))load().catch(()=>{})},15000);
 
 // ---------------------------------------------------------------- actualizaciones

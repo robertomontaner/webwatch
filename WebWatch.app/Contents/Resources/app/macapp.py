@@ -200,7 +200,7 @@ class AppDelegate(NSObject):
 
     @objc.python_method
     def show(self, tab=None):
-        """Muestra la ventana (y el icono del Dock). tab: webs|hist|set|add"""
+        """Muestra la ventana (y el icono del Dock). tab: webs|prod|hist|set|add"""
         A = app()
         A.setActivationPolicy_(NSApplicationActivationPolicyRegular)
         if self.win is None:
@@ -290,9 +290,10 @@ class AppDelegate(NSObject):
         m.addItem_(self.mi("Seleccionar todo", "selectAll:", "a", chain=True))
 
         m = sub("Visualización")
-        m.addItem_(self.mi("Webs", "showWebs:", "1"))
-        m.addItem_(self.mi("Historial", "showHistory:", "2"))
-        m.addItem_(self.mi("Ajustes", "openSettings:", "3"))
+        m.addItem_(self.mi("Páginas", "showWebs:", "1"))
+        m.addItem_(self.mi("Productos", "showProducts:", "2"))
+        m.addItem_(self.mi("Historial", "showHistory:", "3"))
+        m.addItem_(self.mi("Ajustes", "openSettings:", "4"))
         m.addItem_(sep())
         m.addItem_(self.mi("Recargar panel", "reloadPanel:", "r", mods=CMD | SHIFT))
 
@@ -315,6 +316,9 @@ class AppDelegate(NSObject):
 
     def showWebs_(self, sender):
         self.show("webs")
+
+    def showProducts_(self, sender):
+        self.show("prod")
 
     def showHistory_(self, sender):
         self.show("hist")
@@ -413,9 +417,10 @@ class AppDelegate(NSObject):
         app().dockTile().setBadgeLabel_(str(self.unseen) if self.unseen else "")
         self.set_status_icon()
         times = [s["last"]["t"] for s in state.values() if s.get("last")]
-        n = sum(1 for w in cfg["watches"] if w.get("enabled", True))
+        allw = ww.all_watches(cfg)
+        n = sum(1 for w in allw if w.get("enabled", True))
         paused = cfg.get("paused")
-        errors = [w["name"] for w in cfg["watches"] if state.get(w["id"], {}).get("errors")]
+        errors = [w["name"] for w in allw if state.get(w["id"], {}).get("errors")]
 
         M = self.status_menu
         M.removeAllItems()
