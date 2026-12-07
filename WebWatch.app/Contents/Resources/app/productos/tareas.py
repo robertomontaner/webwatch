@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 
 from nucleo.base import DATA, now
 from nucleo.fetch import Blocked, Polite
-from productos import ajustes, fx, objetivos, pepper
+from productos import ajustes, chollometro, fx, objetivos, pepper
 from productos.db import autocommit, session
 
 LOCK = DATA / ".radar.lock"
@@ -27,6 +27,9 @@ def _jobs(cfg):
     for site, sc in (pep.get("sites") or {}).items():
         if sc and sc.get("feeds"):
             out.append((f"pepper:{site}", float(sc.get("every_minutes", 30)) * 60, site, "read"))
+    ec = cfg.get("es_check") or {}
+    if ec.get("max_per_run", 10) and (pep.get("sites") or {}).get("chollometro"):
+        out.append(("chollometro_check", float(ec.get("every_minutes", 60)) * 60, "chollometro", "es_check"))
     rc = pep.get("refresh") or {}
     if rc.get("max_per_run", 20):
         out.append(("pepper_refresh", float(rc.get("every_hours", 6)) * 3600, None, "refresh"))
@@ -117,6 +120,13 @@ def run_due(force=None, log=print):
                         _health(con, source, True, items=st["items"])
                         read_any = True
                         summary[name] = st
+                    elif kind == "es_check":
+                        if _paused(con, source):
+                            summary[name] = "en pausa"
+                            continue
+                        summary[name] = chollometro.check_due(con, polite, pep["sites"]["chollometro"]["base"],
+                                                              cfg.get("es_check") or {})
+                        read_any = True  # puede cambiar los precios objetivo
                     elif kind == "refresh":
                         sites = [s for s in (pep.get("sites") or {}) if not _paused(con, s)]
                         summary[name] = {"refreshed": pepper.refresh_temperatures(con, polite, cfg, sites)} if sites else {}

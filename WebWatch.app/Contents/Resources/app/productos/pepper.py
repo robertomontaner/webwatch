@@ -8,6 +8,7 @@ import html as htmlmod
 import json
 import re
 import xml.etree.ElementTree as ET
+from datetime import datetime
 from email.utils import parsedate_to_datetime
 from urllib.parse import parse_qs, urlparse
 
@@ -29,7 +30,8 @@ def parse_feed(xml_text):
     root = ET.fromstring(xml_text.encode("utf-8") if isinstance(xml_text, str) else xml_text)
     out = []
     for item in root.iter("item"):
-        d = {"merchant": None, "price_raw": None, "category_raw": None, "title": "", "url": "", "posted_at": None}
+        d = {"merchant": None, "price_raw": None, "category_raw": None, "title": "", "url": "", "posted_at": None,
+             "image_url": None}
         for ch in item:
             tag = _local(ch.tag)
             if tag == "title":
@@ -41,6 +43,8 @@ def parse_feed(xml_text):
             elif tag == "merchant":
                 d["merchant"] = ch.get("name")
                 d["price_raw"] = ch.get("price")
+            elif tag in ("content", "thumbnail") and ch.get("url") and not d["image_url"]:
+                d["image_url"] = bigger_image(ch.get("url"))
             elif tag == "pubDate" and ch.text:
                 try:
                     d["posted_at"] = parsedate_to_datetime(ch.text).astimezone().strftime("%Y-%m-%d %H:%M:%S")
@@ -55,8 +59,25 @@ def parse_feed(xml_text):
         d["title"] = TEMP_RX.sub("", d["title"]).strip()
         d["price"] = parse_price(d["price_raw"]) if d["price_raw"] else None
         d["currency"] = guess_currency(d["price_raw"] or "") if d["price"] is not None else None
+        d["speed"] = speed(d["temperature"], d["posted_at"])
         out.append(d)
     return out
+
+
+def bigger_image(url):
+    """Las miniaturas del RSS son de 150x150; el mismo servidor da 300x300 cambiando la ruta."""
+    return re.sub(r"/re/\d+x\d+/", "/re/300x300/", url or "") or None
+
+
+def speed(temperature, posted_at, at=None):
+    """Grados por hora desde que se publicó el chollo (mínimo 15 min, para no disparar los recién publicados)."""
+    if temperature is None or not posted_at:
+        return None
+    try:
+        hours = ((at or datetime.now()) - datetime.strptime(posted_at, "%Y-%m-%d %H:%M:%S")).total_seconds() / 3600
+    except ValueError:
+        return None
+    return round(temperature / max(hours, 0.25), 1)
 
 
 def shop_url_from_redirect(location):
@@ -89,6 +110,20 @@ def temperature_from_page(page_html, external_id):
     return float(temps[-1]) if temps else None
 
 
+def image_from_page(page_html, external_id, image_host):
+    """Imagen principal del hilo en la página del chollo (para los que no la trajeron por RSS)."""
+    if not image_host:
+        return None
+    m = re.search(r'"path":"(threads\\?/raw\\?/[^"]+)","name":"(%s_\d+)"' % re.escape(external_id), page_html)
+    if not m:
+        m = re.search(r'"path":"(threads\\?/raw\\?/[^"]+)","name":"(%s_\d+)"' % re.escape(external_id),
+                      htmlmod.unescape(page_html))
+    if not m:
+        return None
+    path = m.group(1).replace("\\/", "/")
+    return f"https://{image_host}/{path}/{m.group(2)}/re/300x300/qt/60/{m.group(2)}.jpg"
+
+
 def merchant_ok(merchant, wanted):
     m = (merchant or "").lower()
     return any(w.lower() in m for w in wanted or [])
@@ -106,17 +141,19 @@ def upsert_sighting(con, source, d, site_cfg, categories, table):
         tmax = max(x for x in (row["temperature_max"], d.get("temperature"), -1e9) if x is not None)
         con.execute("UPDATE sightings SET title = ?, temperature = COALESCE(?, temperature), temperature_max = ?, "
                     "price_seen = COALESCE(?, price_seen), currency = COALESCE(?, currency), "
-                    "price_eur = COALESCE(?, price_eur), category = COALESCE(?, category), seen_at = ? WHERE id = ?",
+                    "price_eur = COALESCE(?, price_eur), category = COALESCE(?, category), seen_at = ?, "
+                    "image_url = COALESCE(image_url, ?), speed = MAX(COALESCE(speed, 0), COALESCE(?, 0)) WHERE id = ?",
                     (d["title"], d.get("temperature"), tmax if tmax > -1e9 else None, d.get("price"),
-                     d.get("currency"), eur, cat, t, row["id"]))
+                     d.get("currency"), eur, cat, t, d.get("image_url"), d.get("speed"), row["id"]))
         return row["id"], False
     cur = con.execute(
         "INSERT INTO sightings (source, external_id, title, url, merchant, category_raw, category, temperature, "
-        "temperature_max, price_seen, currency, price_eur, country, posted_at, first_seen_at, seen_at, raw_json) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "temperature_max, price_seen, currency, price_eur, country, posted_at, first_seen_at, seen_at, raw_json, "
+        "image_url, speed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (source, d["external_id"], d["title"], d["url"], d.get("merchant"), d.get("category_raw"), cat,
          d.get("temperature"), d.get("temperature"), d.get("price"), d.get("currency"), eur, site_cfg.get("country"),
-         d.get("posted_at"), t, t, json.dumps({k: d.get(k) for k in ("price_raw", "merchant")}, ensure_ascii=False)))
+         d.get("posted_at"), t, t, json.dumps({k: d.get(k) for k in ("price_raw", "merchant")}, ensure_ascii=False),
+         d.get("image_url"), d.get("speed")))
     return cur.lastrowid, True
 
 
@@ -127,15 +164,18 @@ def link_product(con, sighting_id):
         return None
     t = now()
     es = urlparse(s["shop_url"] or "").netloc.endswith("amazon.es")
-    p = con.execute("SELECT id, category FROM products WHERE asin = ? ORDER BY id LIMIT 1", (s["asin"],)).fetchone()
+    p = con.execute("SELECT id, status FROM products WHERE asin = ? ORDER BY id LIMIT 1", (s["asin"],)).fetchone()
     if p:
         pid = p["id"]
+        # «Ahora no» (descartado) o archivado: vuelve a candidatos si aparece otro chollo. «Nunca»: no vuelve.
+        back = p["status"] in ("descartado", "archivado")
         con.execute("UPDATE products SET category = COALESCE(category, ?), asin_verified = MAX(COALESCE(asin_verified, 0), ?), "
-                    "updated_at = ? WHERE id = ?", (s["category"], int(es), t, pid))
+                    "image_url = COALESCE(image_url, ?), status = CASE WHEN ? THEN 'candidato' ELSE status END, "
+                    "updated_at = ? WHERE id = ?", (s["category"], int(es), s["image_url"], int(back), t, pid))
     else:
-        pid = con.execute("INSERT INTO products (asin, title, category, status, asin_verified, created_at, updated_at) "
-                          "VALUES (?, ?, ?, 'candidato', ?, ?, ?)",
-                          (s["asin"], s["title"] or s["asin"], s["category"], int(es), t, t)).lastrowid
+        pid = con.execute("INSERT INTO products (asin, title, category, status, asin_verified, image_url, created_at, "
+                          "updated_at) VALUES (?, ?, ?, 'candidato', ?, ?, ?, ?)",
+                          (s["asin"], s["title"] or s["asin"], s["category"], int(es), s["image_url"], t, t)).lastrowid
     con.execute("UPDATE sightings SET product_id = ? WHERE id = ?", (pid, sighting_id))
     return pid
 
@@ -186,12 +226,15 @@ def read_site(con, polite, source, site_cfg, radar_cfg, table, budget):
 
 
 def refresh_temperatures(con, polite, radar_cfg, sites):
-    """Relee la temperatura de los chollos enlazados recientes (en la página del chollo, con frecuencia baja)."""
+    """Relee la temperatura de los chollos enlazados recientes (en la página del chollo, con frecuencia baja).
+    También rellena la imagen de los que no la tienen."""
     rc = radar_cfg.get("pepper", {}).get("refresh", {})
+    site_cfgs = radar_cfg.get("pepper", {}).get("sites", {})
     rows = con.execute(
-        "SELECT id, source, external_id, url FROM sightings WHERE product_id IS NOT NULL AND source IN ({}) "
-        "AND first_seen_at >= datetime('now', 'localtime', ?) "
-        "AND (refreshed_at IS NULL OR refreshed_at <= datetime('now', 'localtime', ?)) "
+        "SELECT id, source, external_id, url, posted_at FROM sightings WHERE product_id IS NOT NULL AND source IN ({}) "
+        "AND ((first_seen_at >= datetime('now', 'localtime', ?) "
+        "      AND (refreshed_at IS NULL OR refreshed_at <= datetime('now', 'localtime', ?))) "
+        "     OR (image_url IS NULL AND refreshed_at IS NULL OR image_url IS NULL AND refreshed_at <= datetime('now', 'localtime', '-1 days'))) "
         "ORDER BY COALESCE(refreshed_at, '') LIMIT ?".format(",".join("?" * len(sites))),
         (*sites, f"-{int(rc.get('max_age_days', 3))} days", f"-{float(rc.get('every_hours', 6))} hours",
          int(rc.get("max_per_run", 20)))).fetchall()
@@ -202,8 +245,13 @@ def refresh_temperatures(con, polite, radar_cfg, sites):
             con.execute("UPDATE sightings SET refreshed_at = ? WHERE id = ?", (now(), s["id"]))
             continue
         temp = temperature_from_page(r.text, s["external_id"])
+        img = image_from_page(r.text, s["external_id"], (site_cfgs.get(s["source"]) or {}).get("image_host"))
         con.execute("UPDATE sightings SET temperature = COALESCE(?, temperature), "
-                    "temperature_max = MAX(COALESCE(temperature_max, 0), COALESCE(?, 0)), refreshed_at = ? WHERE id = ?",
-                    (temp, temp, now(), s["id"]))
+                    "temperature_max = MAX(COALESCE(temperature_max, 0), COALESCE(?, 0)), refreshed_at = ?, "
+                    "image_url = COALESCE(image_url, ?), speed = MAX(COALESCE(speed, 0), COALESCE(?, 0)) WHERE id = ?",
+                    (temp, temp, now(), img, speed(temp, s["posted_at"]), s["id"]))
+        if img:
+            con.execute("UPDATE products SET image_url = COALESCE(image_url, ?) WHERE id = "
+                        "(SELECT product_id FROM sightings WHERE id = ?)", (img, s["id"]))
         n += 1
     return n

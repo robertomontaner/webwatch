@@ -1,4 +1,4 @@
-# 👁 WebWatch 3.1 para Mac
+# 👁 WebWatch 3.2 para Mac
 
 Vigila páginas web y te avisa cuando cambian: el estado de la obra de tu piso, ofertas en Amazon o AliExpress, stock... Funciona **sin IA**: solo aplica las reglas que tú le pones. Todo se queda en tu Mac.
 
@@ -68,9 +68,12 @@ WebWatch busca solo productos con interés y te los deja en **Productos → Cand
 
 - **De dónde salen:** los chollos que están subiendo en **mydealz** (Alemania), **hotukdeals** (Reino Unido) y **Chollometro**, por RSS, cada 20-30 minutos. Solo los de Amazon y de tus categorías (tecnología, hogar y limpieza, coche).
 - **Cómo llega a Amazon.es:** el enlace del chollo lleva el ASIN; con él se crea el candidato con `amazon.es/dp/ASIN`. No se pide nada a Amazon hasta que lo vigilas. Los vistos en otra Amazon salen como «sin comprobar en amazon.es».
-- **⚡ antes que Chollometro:** está caliente en Alemania o Reino Unido y aún no tiene chollo en Chollometro.
+- **Vista en tabla:** foto, título, de qué Amazon viene, dónde se descubrió (logo, bandera y grados), qué hay en Chollometro, precio visto y objetivo. Filtros por tipo, método, web, tienda y estado en Chollometro, con el número de cada uno.
+- **Métodos de descubrimiento:** 🌍 *Caliente fuera* (sale en mydealz o hotukdeals), 🇪🇸 *Ya fue chollo en España* (está o estuvo en Chollometro) y ⚡ *Sube rápido* (gana 60° o más por hora desde que se publicó; se cambia en `radar.yaml`, `methods`).
+- **Comprobación en Chollometro:** cada candidato se busca por su título en Chollometro (una vez cada 2 días, hasta 10 por hora). Se guardan los chollos parecidos con su precio, grados, fecha y si caducaron. Estado: *Sin chollo*, *Chollos pasados* (con el mínimo) o *Activo ahora* (hay uno vigente: no es momento de publicarlo).
+- **Antes que Chollometro:** solo sale si está caliente fuera **y** se ha buscado en Chollometro sin encontrar un chollo activo. Si aún no se ha comprobado, pone «Sin comprobar».
 - **Precio objetivo:** el más bajo al que fue chollo en Chollometro; si no hay, el de mydealz/hotukdeals pasado a euros (orientativo). El que pongas tú nunca se cambia.
-- **Botones:** *Vigilar ya* (pasa a Vigilando y avisa al llegar al objetivo o a su mínimo), *Descartar* y *No vigilar* (no vuelve a salir). Con **Buscar ahora** no esperas a la siguiente vuelta.
+- **Botones:** *Vigilar* (pasa a Vigilando y avisa al llegar al objetivo o a su mínimo), *Ahora no* (sale de la lista, pero vuelve si aparece en otro chollo) y *Nunca* (no vuelve aunque salga en más chollos). Los dos últimos se pueden deshacer en Descartados. Con **Buscar ahora** no esperas a la siguiente vuelta.
 - **Ajustes:** categorías, palabras clave, umbrales de grados y frecuencias en `radar.yaml` (Ajustes → Abrir carpeta).
 - **Si una web bloquea** (demasiadas peticiones o un reto anti-bot), esa fuente se pausa sola hasta el día siguiente y te avisa. Nunca intenta saltarse el bloqueo.
 

@@ -723,10 +723,14 @@ def build_view():
     lasts = [s["last"]["t"] for k, s in state.items() if s.get("last") and k in ids]
     nexts = [w["next"] for w in watches if w.get("enabled", True) and w["next"]]
     try:
-        sites = (tareas.ajustes.load().get("pepper") or {}).get("sites") or {}
-        radar = {"candidates": candidatos.listing(), "health": candidatos.health(), "running": RADAR_RUN["on"],
-                 "min_temp": {k: (v or {}).get("min_temperature") for k, v in sites.items()},
-                 "discarded": candidatos.listing(("descartado", "archivado", "no_vigilar"), limit=100)}
+        rcfg = tareas.ajustes.load()
+        sites = (rcfg.get("pepper") or {}).get("sites") or {}
+        fast = float((rcfg.get("methods") or {}).get("fast_degrees_per_hour", 60))
+        radar = {"candidates": candidatos.listing(fast=fast), "health": candidatos.health(), "running": RADAR_RUN["on"],
+                 "min_temp": {k: (v or {}).get("min_temperature") for k, v in sites.items()}, "fast": fast,
+                 "categories": list((rcfg.get("categories") or {}).keys()),
+                 "sites": {k: (v or {}).get("base") for k, v in sites.items()},
+                 "discarded": candidatos.listing(("descartado", "archivado", "no_vigilar"), limit=100, fast=fast)}
     except Exception as e:  # noqa: BLE001
         radar = {"error": str(e), "candidates": [], "discarded": [], "health": {"sources": [], "jobs": []}}
     return {"config": public_cfg(cfg), "watches": watches, "history": hist[-500:][::-1], "radar": radar,
@@ -877,7 +881,7 @@ class Handler(BaseHTTPRequestHandler):
     def _host_ok(self):
         return self.headers.get("Host", "") in (f"127.0.0.1:{PORT}", f"localhost:{PORT}")
 
-    def _send(self, code, body, ctype="application/json", etag=None):
+    def _send(self, code, body, ctype="application/json", etag=None, headers=None):
         data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode()
         self.send_response(code)
         self.send_header("Content-Type", ctype + "; charset=utf-8")
@@ -885,6 +889,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-cache" if etag else "no-store")
         if etag:
             self.send_header("ETag", etag)
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(data)
 
@@ -906,6 +912,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 return None
             return self._send(200, build_view(), etag=tag)
+        if path.startswith("/api/icon/"):  # logo de cada web del radar (se guarda la primera vez)
+            data = radar_icon(path.rsplit("/", 1)[-1])
+            if not data:
+                return self._send(404, {"error": "sin icono"})
+            # el SVG viene de fuera: sin scripts aunque se abra directamente
+            return self._send(200, data, "image/svg+xml" if data.lstrip()[:1] == b"<" else "image/png",
+                              headers={"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+                                       "X-Content-Type-Options": "nosniff"})
         if path == "/api/pick":
             return self._send(200, load_json(PICK_PATH, {}))
         if path == "/api/progress":
@@ -987,7 +1001,7 @@ class Handler(BaseHTTPRequestHandler):
 
             def work():
                 try:
-                    names = [n for n, *_ in tareas._jobs(tareas.ajustes.load()) if n.startswith("pepper:")]
+                    names = [n for n, *_ in tareas._jobs(tareas.ajustes.load())]
                     radar_run(force=names)
                 finally:
                     RADAR_RUN["on"] = False
@@ -1157,6 +1171,30 @@ def cmd_ui(_):
 
 
 RADAR_RUN = {"on": False}
+ICONS_DIR = DATA / "icons"
+
+
+def radar_icon(site):
+    """Logo (favicon.svg) de una web del radar, descargado una vez y guardado en icons/."""
+    if not re.fullmatch(r"[a-z0-9_-]{2,30}", site or ""):
+        return None
+    path = ICONS_DIR / f"{site}.img"
+    if path.exists():
+        return path.read_bytes()
+    try:
+        base = ((tareas.ajustes.load().get("pepper") or {}).get("sites") or {}).get(site, {}).get("base")
+        if not base:
+            return None
+        for rel in ("/favicon.svg?v=2", "/favicon.svg", "/apple-touch-icon.png"):
+            r = requests.get(base.rstrip("/") + rel, headers=HTTP_HEADERS, timeout=10)
+            ctype = r.headers.get("Content-Type", "")
+            if r.ok and ("svg" in ctype or "png" in ctype) and len(r.content) < 300_000:
+                ICONS_DIR.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(r.content)
+                return r.content
+    except (requests.RequestException, OSError, ValueError):
+        pass
+    return None
 
 
 def radar_due():

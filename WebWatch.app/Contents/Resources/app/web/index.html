@@ -113,6 +113,30 @@ select{padding-right:26px}
 .cand .acts{display:flex;gap:6px;align-items:center}
 .cand .tgt{text-align:right;margin-right:6px}.cand .tgt b{display:block;font-size:16px}
 .chip.hot{background:#fff1e6;color:#c2410c}.chip.acc{background:var(--acc-soft);color:var(--acc)}
+.rfil{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:10px 14px;margin-bottom:10px;box-shadow:var(--shadow)}
+.rfil .g{display:flex;gap:5px;align-items:center;flex-wrap:wrap}
+.rfil .g>b{font-size:11px;color:var(--mut);font-weight:600;text-transform:uppercase;letter-spacing:.04em;margin-right:2px}
+.fc{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:3px 10px;font-size:12px;cursor:pointer;display:inline-flex;gap:5px;align-items:center;color:var(--tx)}
+.fc.on{background:var(--acc);border-color:var(--acc);color:#fff}.fc small{opacity:.7}
+.fc img,.src img{width:14px;height:14px;border-radius:3px}
+.rtbl{background:var(--card);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);overflow-x:auto}
+.rtbl table{width:100%;border-collapse:collapse;font-size:12.5px}
+.rtbl th{text-align:left;font-size:11px;color:var(--mut);font-weight:600;padding:9px 10px;border-bottom:1px solid var(--line);white-space:nowrap;background:var(--bg)}
+.rtbl td{padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:middle}
+.rtbl tr:last-child td{border-bottom:0}
+.rtbl .ph{width:58px;height:58px;border-radius:8px;object-fit:contain;background:#fff;border:1px solid var(--line);display:block}
+.rtbl .ph.none{display:flex;align-items:center;justify-content:center;font-size:22px;color:var(--mut)}
+.rtbl .pt{font-weight:600;font-size:13px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;max-width:360px}
+.rtbl td.pc{max-width:340px;min-width:220px}.rtbl td.pc .sub,.rtbl td.ec .sub{white-space:normal}.rtbl td.ec{max-width:170px}
+.rtbl .num{text-align:right;white-space:nowrap}.rtbl .num b{font-size:14px}
+.src{display:flex;align-items:center;gap:5px;white-space:nowrap;margin:2px 0}
+.src .deg{font-weight:600}.src .deg.hot{color:#c2410c}
+.esb{display:inline-block;border-radius:6px;padding:2px 7px;font-size:11.5px;font-weight:600;white-space:nowrap}
+.esb.sin_chollo{background:var(--ok-soft);color:var(--ok)}.esb.pasado{background:var(--acc-soft);color:var(--acc)}
+.esb.activo{background:var(--err-soft);color:var(--err)}.esb.nc{background:var(--chip);color:var(--mut)}
+.racts{display:flex;flex-direction:column;gap:4px;align-items:stretch;white-space:nowrap}.racts .btn{justify-content:center}
+.rtbl .pr{margin-top:6px}
+.legend{font-size:11.5px;color:var(--mut);margin:-2px 0 10px}
 .psec{display:flex;gap:10px;align-items:center;margin:0 0 12px;flex-wrap:wrap}
 .psec .sub{font-size:12px}
 .seg{display:inline-flex;background:var(--chip);border-radius:8px;padding:2px}
@@ -443,23 +467,58 @@ function renderPSec(){const R=S.radar||{},n=(R.candidates||[]).length,d=(R.disca
   $('#psec').innerHTML=`<div class="seg" id="pSeg"><button data-pv="watch" class="${pview==='watch'?'on':''}">Vigilando</button><button data-pv="cand" class="${pview==='cand'?'on':''}">Candidatos${n?' · '+n:''}</button><button data-pv="disc" class="${pview==='disc'?'on':''}">Descartados${d?' · '+d:''}</button></div>
     <div class="grow"></div><span class="sub">${R.running?'<span class="spin"></span> Buscando chollos…':lastRun?'Radar: última búsqueda '+hace(lastRun):'Radar: aún no ha buscado'}${paused.length?' · ⚠️ en pausa: '+paused.map(h=>esc(h.source)).join(', '):''}</span>
     <button class="btn sm" data-radar-run ${R.running?'disabled':''}>🔎 Buscar ahora</button>`}
-function candHtml(c){
-  const why=c.sources.map(s=>`<span class="chip ${s.temp>=((S.radar.min_temp||{})[s.source]||200)?'hot':''}" title="${esc(s.price_orig||'')}">${FLAG[s.source]||''} ${esc(SRC[s.source]||s.source)}${s.temp?' '+Math.round(s.temp)+'°':''}</span>`).join('');
-  const extra=(c.ahead_of_es?'<span class="chip acc" title="Caliente fuera y todavía sin chollo en Chollometro">⚡ antes que Chollometro</span>':'')+
-    (c.category?`<span class="chip">${esc(CAT[c.category]||c.category)}</span>`:'')+
-    (c.asin_verified?'':'<span class="chip warn" title="Visto en otra Amazon: se comprobará en amazon.es al vigilarlo">sin comprobar en amazon.es</span>');
-  const tgt=c.target_price!=null?`<div class="tgt"><b>${money(c.target_price)}</b><span class="sub">${c.target_source==='chollometro'?'mín. en Chollometro':c.target_source==='manual'?'tu objetivo':'orientativo ('+esc(SRC[c.target_source]||c.target_source||'')+')'}</span></div>`:'';
-  const btns=c.status==='candidato'?`<button class="btn p sm" data-cand="vigilar" data-id="${c.id}">Vigilar ya</button><button class="btn sm" data-cand="descartar" data-id="${c.id}">Descartar</button><button class="btn ghost sm" data-cand="no_vigilar" data-id="${c.id}" title="No volverá a aparecer">No vigilar</button>`
-    :c.status!=='no_vigilar'?`<button class="btn sm" data-cand="recuperar" data-id="${c.id}">Recuperar</button>`:'<span class="chip">no vigilar</span>';
-  return `<div class="cand"><div style="min-width:0"><div class="t" title="${esc(c.title)}">${esc(c.title)}</div>
-    <div class="sub">${c.url_es?`<a href="#" data-ext="${esc(c.url_es)}">amazon.es/dp/${esc(c.asin)}</a>`:''} · visto ${hace(c.last_seen)}${c.sources[0]&&c.sources[0].url?` · <a href="#" data-ext="${esc(c.sources[0].url)}">ver chollo</a>`:''}</div>
-    <div class="why">${why}${extra}</div></div><div class="acts">${tgt}${btns}</div></div>`}
+const METHOD={fuera:['🌍','Caliente fuera','Está subiendo en mydealz (Alemania) o hotukdeals (Reino Unido)'],
+  espana:['🇪🇸','Ya fue chollo en España','Salió en el feed de Chollometro o, buscándolo allí, tiene chollos pasados: sirve para saber a qué precio volver a publicarlo'],
+  rapido:['⚡','Sube rápido','Gana muchos grados por hora desde que se publicó']};
+const ESL={sin_chollo:['✓ Sin chollo','Buscado en Chollometro: no hay ningún chollo de este producto. Aquí vamos por delante.'],
+  pasado:['Chollos pasados','Ya fue chollo en Chollometro (caducado): su mejor precio sirve de objetivo para volver a publicarlo'],
+  activo:['🔥 Activo ahora','Hay un chollo activo en Chollometro: no lo publiques ahora, vigílalo para la próxima bajada']};
+const SHOPF={'amazon.de':'🇩🇪','amazon.co.uk':'🇬🇧','amazon.es':'🇪🇸','amazon.fr':'🇫🇷','amazon.it':'🇮🇹'};
+let RF={cat:new Set(),method:new Set(),web:new Set(),shop:new Set(),es:new Set()};
+function logo(site){return `<img src="/api/icon/${esc(site)}" alt="" onerror="this.style.display='none'">`}
+function fpass(c,skip){return (skip==='cat'||!RF.cat.size||RF.cat.has(c.category||'—'))&&(skip==='method'||!RF.method.size||c.methods.some(m=>RF.method.has(m)))
+  &&(skip==='web'||!RF.web.size||c.sources.some(x=>RF.web.has(x.source)))&&(skip==='shop'||!RF.shop.size||c.shops.some(x=>RF.shop.has(x)))
+  &&(skip==='es'||!RF.es.size||RF.es.has(c.es_status||'nc'))}
+function chipG(key,label,opts,list){const items=opts.map(([v,txt,tip])=>{const n=list.filter(c=>fpass(c,key)&&(key==='cat'?(c.category||'—')===v:key==='method'?c.methods.includes(v):key==='web'?c.sources.some(x=>x.source===v):key==='shop'?c.shops.includes(v):(c.es_status||'nc')===v)).length;
+    return n||RF[key].has(v)?`<button class="fc ${RF[key].has(v)?'on':''}" data-rf="${key}" data-v="${esc(v)}" title="${esc(tip||'')}">${txt} <small>${n}</small></button>`:''}).join('');
+  return items?`<div class="g"><b>${label}</b>${items}</div>`:''}
+function filtersHtml(list){const R=S.radar||{};
+  const cats=[...new Set([...(R.categories||[]),...list.map(c=>c.category||'—')])];
+  const shops=[...new Set(list.flatMap(c=>c.shops))].sort();
+  const any=Object.values(RF).some(x=>x.size);
+  return `<div class="rfil">${chipG('cat','Tipo',cats.map(k=>[k,esc(CAT[k]||(k==='—'?'Sin tipo':k))]),list)}
+    ${chipG('method','Método',Object.entries(METHOD).map(([k,[i,t,tip]])=>[k,i+' '+t,tip]),list)}
+    ${chipG('web','Web',Object.keys(R.sites||FLAG).map(k=>[k,logo(k)+' '+(FLAG[k]||'')+' '+esc(SRC[k]||k)]),list)}
+    ${chipG('shop','Tienda',shops.map(k=>[k,(SHOPF[k]||'')+' '+esc(k)]),list)}
+    ${chipG('es','En Chollometro',[...Object.entries(ESL).map(([k,[t,tip]])=>[k,t,tip]),['nc','Sin comprobar','Aún no se ha buscado en Chollometro']],list)}
+    ${any?'<button class="btn ghost sm" data-rf-clear>Quitar filtros</button>':''}</div>`}
+function srcHtml(c){const fast=(S.radar||{}).fast||60;
+  return c.sources.map(x=>{const hot=x.temp>=(((S.radar||{}).min_temp||{})[x.source]||200);
+    return `<div class="src" title="${esc(SRC[x.source]||x.source)}${x.posted_at?' · publicado '+x.posted_at.slice(5,16):''}">${logo(x.source)}${FLAG[x.source]||''} <span class="deg ${hot?'hot':''}">${x.temp?Math.round(x.temp)+'°':'—'}</span>${x.speed>=fast?` <span class="chip hot" title="grados por hora">⚡ ${Math.round(x.speed)}°/h</span>`:''}${x.url?` <a href="#" data-ext="${esc(x.url)}" title="Ver el chollo">↗</a>`:''}</div>`}).join('')}
+function esHtml(c){if(!c.es_status)return '<span class="esb nc" title="Aún no se ha buscado en Chollometro">Sin comprobar</span>';
+  const [t,tip]=ESL[c.es_status];const m=(c.es_matches||[]).filter(x=>x.price>0).sort((a,b)=>a.price-b.price)[0];
+  const act=(c.es_matches||[]).find(x=>!x.expired);
+  let det='';if(c.es_status==='pasado'&&m)det=`<div class="sub">mín. ${money(m.price)} · ${Math.round(m.temperature||0)}° · ${(m.published_at||'').slice(0,7)}</div>`;
+  if(c.es_status==='activo'&&act)det=`<div class="sub">${money(act.price)} · ${Math.round(act.temperature||0)}°</div>`;
+  const link=(act||m||{}).url;
+  return `<span class="esb ${c.es_status}" title="${esc(tip)}">${t}</span>${det}${link?`<a href="#" class="sub" data-ext="${esc(link)}">ver en Chollometro ↗</a>`:''}`}
+function rowHtml(c){
+  const img=c.image_url?`<img class="ph" src="${esc(c.image_url)}" loading="lazy" alt="" onerror="this.outerHTML='<div class=&quot;ph none&quot;>🏷️</div>'">`:'<div class="ph none">🏷️</div>';
+  const seen=c.price_eur!=null?`<b>${money(c.price_eur)}</b>${c.currency&&c.currency!=='EUR'?`<div class="sub">${money(c.price_seen,c.currency)}</div>`:''}<div class="sub">${esc(SRC[c.price_source]||'')}</div>`:'—';
+  const tgt=c.target_price!=null?`<span class="sub">objetivo </span><b>${money(c.target_price)}</b><div class="sub" title="${c.target_source==='chollometro'?'El precio más bajo al que fue chollo en Chollometro':c.target_source==='manual'?'Lo pusiste tú':'No hay historial en España: precio del chollo extranjero pasado a euros'}">${c.target_source==='chollometro'?'mín. Chollometro':c.target_source==='manual'?'tuyo':'orientativo'}</div>`:'—';
+  const meth=c.methods.map(m=>`<span title="${esc(METHOD[m][2])}">${METHOD[m][0]}</span>`).join(' ');
+  const btns=c.status==='candidato'?`<button class="btn p sm" data-cand="vigilar" data-id="${c.id}" title="Pasa a Vigilando: te aviso cuando llegue al objetivo o a su mínimo en amazon.es">Vigilar</button><button class="btn sm" data-cand="descartar" data-id="${c.id}" title="Lo quito de la lista. Si vuelve a salir en otro chollo, reaparece.">Ahora no</button><button class="btn ghost sm" data-cand="no_vigilar" data-id="${c.id}" title="No vuelve a aparecer nunca, aunque salga en más chollos">Nunca</button>`
+    :c.status!=='no_vigilar'?`<button class="btn sm" data-cand="recuperar" data-id="${c.id}">Recuperar</button>`:`<span class="chip">nunca</span> <button class="btn ghost sm" data-cand="recuperar" data-id="${c.id}">Recuperar</button>`;
+  return `<tr><td>${img}</td><td class="pc"><div class="pt" title="${esc(c.title)}">${esc(c.title)}</div>
+    <div class="sub">${meth} ${c.category?esc(CAT[c.category]||c.category)+' · ':''}${c.url_es?`<a href="#" data-ext="${esc(c.url_es)}" title="${c.asin_verified?'Visto en amazon.es':'Visto en otra Amazon: se comprueba en amazon.es al vigilarlo'}">amazon.es/dp/${esc(c.asin)}${c.asin_verified?'':' ?'}</a>`:''}${c.shops.length?' · de '+c.shops.map(x=>(SHOPF[x]||'')+' '+esc(x)).join(', '):''}</div></td>
+    <td>${srcHtml(c)}</td><td class="ec">${esHtml(c)}</td><td class="num">${seen}${c.target_price!=null?`<div class="pr">${tgt}</div>`:''}</td><td><div class="racts">${btns}</div></td></tr>`}
 function renderCands(q){const R=S.radar||{},list=(pview==='cand'?R.candidates:R.discarded)||[];
-  const ws=list.filter(c=>!q||(c.title+' '+(c.asin||'')).toLowerCase().includes(q));
   const L=$('#list');
   if(R.error){L.innerHTML=`<div class="banner err">⚠️ Radar: ${esc(R.error)}</div>`;return}
-  if(!list.length){L.innerHTML=pview==='cand'?`<div class="empty"><div style="font-size:34px">🔎</div><h3>Todavía no hay candidatos</h3><p>El radar lee los chollos calientes de mydealz, hotukdeals y Chollometro cada 20-30 minutos y trae aquí los de Amazon de tus categorías. Puedes cambiar categorías y umbrales en <b>radar.yaml</b> (Ajustes → Abrir carpeta).</p><button class="btn p" data-radar-run>Buscar ahora</button></div>`:'<div class="empty">Nada descartado ni archivado</div>';return}
-  L.innerHTML=ws.length?ws.map(candHtml).join(''):'<div class="empty">Nada coincide con la búsqueda</div>'}
+  if(!list.length){L.innerHTML=pview==='cand'?`<div class="empty"><div style="font-size:34px">🔎</div><h3>Todavía no hay candidatos</h3><p>El radar lee los chollos que suben en mydealz, hotukdeals y Chollometro cada 20-30 minutos y trae aquí los de Amazon de tus categorías. Puedes cambiar categorías y umbrales en <b>radar.yaml</b> (Ajustes → Abrir carpeta).</p><button class="btn p" data-radar-run>Buscar ahora</button></div>`:'<div class="empty">Nada descartado</div>';return}
+  const ws=list.filter(c=>fpass(c)&&(!q||(c.title+' '+(c.asin||'')).toLowerCase().includes(q)));
+  L.innerHTML=filtersHtml(list)+(pview==='cand'?'<div class="legend"><b>Vigilar</b>: pasa a vigilancia en amazon.es · <b>Ahora no</b>: lo quita, pero vuelve si sale en otro chollo · <b>Nunca</b>: no vuelve a aparecer</div>':'')+
+    (ws.length?`<div class="rtbl"><table><thead><tr><th></th><th>Producto</th><th>Descubierto en</th><th>En Chollometro</th><th class="num">Precio · objetivo</th><th></th></tr></thead><tbody>${ws.map(rowHtml).join('')}</tbody></table></div>`:'<div class="empty">Nada coincide con los filtros</div>')}
 
 function renderHist(){
   const sel=$('#hWeb'),cur=sel.value;
@@ -581,6 +640,8 @@ document.addEventListener('click',e=>{
   if(el=t.closest('[data-go]'))return gotoTab(el.dataset.go);
   if(t.closest('[data-add]'))return openDlg();
   if(el=t.closest('[data-pv]')){pview=el.dataset.pv;return renderWebs()}
+  if(el=t.closest('[data-rf]')){const g=RF[el.dataset.rf],v=el.dataset.v;g.has(v)?g.delete(v):g.add(v);return renderWebs()}
+  if(t.closest('[data-rf-clear]')){Object.values(RF).forEach(x=>x.clear());return renderWebs()}
   if(el=t.closest('[data-radar-run]')){el.disabled=true;return api('/api/radar/run',{}).then(()=>{toast('Buscando chollos… tarda un minuto');S.radar.running=true;renderWebs();setTimeout(load,4000)}).catch(x=>toast(x.message,true))}
   if(el=t.closest('[data-cand]')){const a=el.dataset.cand;el.disabled=true;
     return api('/api/product/act',{id:+el.dataset.id,action:a}).then(()=>{toast({vigilar:'Vigilando: lo verás en «Vigilando»',descartar:'Descartado',no_vigilar:'No volverá a aparecer',recuperar:'De vuelta en candidatos'}[a]);lastTag=null;load()}).catch(x=>{el.disabled=false;toast(x.message,true)})}

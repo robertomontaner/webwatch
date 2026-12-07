@@ -52,6 +52,8 @@ class FakePolite:
                 raise Blocked(f"{site} responde 429")
             if site in url and url.endswith("/rss/hot"):
                 return Resp(text=(FIX / f"pepper_{site}_hot.xml").read_text())
+        if "chollometro.com/search?q=" in url:  # búsqueda real de «Long Gone Days» (4 resultados)
+            return Resp(text=(FIX / "chollometro_busqueda.html").read_text())
         if "/visit/threadmain/" in url:
             tid = url.rsplit("/", 1)[-1]
             if tid in ASINS:
@@ -121,7 +123,7 @@ def test_challenge_no_salta_por_nombrar_recaptcha(ww):
 # ---------------------------------------------------------------- tarea completa
 def test_radar_crea_candidatos_con_objetivo(radar, data):
     res = radar.run_due()
-    assert set(res) >= {"pepper:chollometro", "pepper:mydealz", "pepper:hotukdeals", "chollometro_history"}
+    assert set(res) >= {"pepper:chollometro", "pepper:mydealz", "pepper:hotukdeals", "chollometro_check"}
     con = db(data)
     assert con.execute("SELECT COUNT(*) FROM sightings").fetchone()[0] == 15
     prods = {r["asin"]: dict(r) for r in con.execute("SELECT * FROM products")}

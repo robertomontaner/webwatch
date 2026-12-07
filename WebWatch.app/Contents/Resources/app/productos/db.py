@@ -120,6 +120,30 @@ MIGRATIONS = [
         created_at TEXT NOT NULL
     );
     """,
+    # 3 · imagen, velocidad de grados y comprobación en Chollometro
+    """
+    ALTER TABLE sightings ADD COLUMN image_url TEXT;
+    ALTER TABLE sightings ADD COLUMN speed REAL;               -- grados por hora desde que se publicó (máx.)
+    ALTER TABLE products ADD COLUMN es_checked_at TEXT;        -- última búsqueda en Chollometro
+    ALTER TABLE products ADD COLUMN es_status TEXT;            -- sin_chollo, activo, pasado
+
+    CREATE TABLE es_matches (
+        id INTEGER PRIMARY KEY,
+        product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+        thread_id TEXT NOT NULL,
+        title TEXT,
+        price REAL,
+        temperature REAL,
+        published_at TEXT,
+        expired INTEGER,
+        merchant TEXT,
+        url TEXT,
+        image_url TEXT,
+        score REAL,                                            -- parecido del título (0-1)
+        checked_at TEXT NOT NULL,
+        UNIQUE (product_id, thread_id)
+    );
+    """,
 ]
 
 

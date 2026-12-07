@@ -27,6 +27,7 @@ pepper:
   sites:
     mydealz:
       base: https://www.mydealz.de
+      image_host: static.mydealz.de
       feeds: [/rss/hot]
       every_minutes: 20          # el feed trae 30 chollos y en mydealz eso son unos 45 min
       min_temperature: 300       # «caliente de verdad» (temperatura máxima alcanzada)
@@ -39,6 +40,7 @@ pepper:
         Auto & Motorrad: coche
     hotukdeals:
       base: https://www.hotukdeals.com
+      image_host: images.hotukdeals.com
       feeds: [/rss/hot]
       every_minutes: 30
       min_temperature: 300       # «caliente de verdad» (temperatura máxima alcanzada)
@@ -50,6 +52,7 @@ pepper:
         Car & Motorcycle: coche
     chollometro:
       base: https://www.chollometro.com
+      image_host: static.chollometro.com
       feeds: [/rss/hot]
       every_minutes: 30
       min_temperature: 150
@@ -66,6 +69,20 @@ pepper:
     every_hours: 6
     max_per_run: 20
     max_age_days: 3
+
+# Comprobación en Chollometro: busca cada candidato por su título (la búsqueda por ASIN no funciona) y guarda
+# los chollos parecidos, pasados o activos. Sirve para saber si de verdad vamos por delante y para el objetivo.
+es_check:
+  every_minutes: 60
+  max_per_run: 10
+  recheck_days: 2
+  min_score: 0.6            # parecido mínimo del título (0-1) para contar como el mismo producto
+  target_min_score: 0.8     # parecido mínimo para usar su precio como objetivo
+  active_days: 30           # un chollo no caducado de hace menos de esto cuenta como «activo»
+
+# Cómo se descubrió cada candidato (filtro «Método» del panel)
+methods:
+  fast_degrees_per_hour: 60   # «Sube rápido»: grados por hora desde que se publicó
 
 # Precio objetivo de los candidatos a partir de chollos pasados
 targets:
