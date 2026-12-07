@@ -74,7 +74,12 @@ def test_comprobacion_en_chollometro_y_antes_que_chollometro(radar, data, ww):  
     assert de["ahead_of_es"] is True and "fuera" in de["methods"]
 
 
-def test_sin_comprobar_no_dice_antes_que_chollometro(radar, data, ww):  # noqa: F811
+def test_sin_comprobar_no_dice_antes_que_chollometro(radar, data, ww, monkeypatch):  # noqa: F811
+    import json
+    from productos import ajustes
+    cfg = json.loads(json.dumps(RADAR))
+    cfg["publish"] = {"check_per_run": 0}  # sin la comprobación inmediata
+    monkeypatch.setattr(ajustes, "load", lambda: cfg)
     radar.run_due(force=["pepper:mydealz"])
     de = next(c for c in ww.candidatos.listing() if c["asin"] == "B0C3CZX7GS")
     assert de["es_status"] is None and de["ahead_of_es"] is False

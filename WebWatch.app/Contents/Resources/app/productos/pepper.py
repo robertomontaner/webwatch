@@ -142,19 +142,33 @@ def upsert_sighting(con, source, d, site_cfg, categories, table):
         con.execute("UPDATE sightings SET title = ?, temperature = COALESCE(?, temperature), temperature_max = ?, "
                     "price_seen = COALESCE(?, price_seen), currency = COALESCE(?, currency), "
                     "price_eur = COALESCE(?, price_eur), category = COALESCE(?, category), seen_at = ?, "
-                    "image_url = COALESCE(image_url, ?), speed = MAX(COALESCE(speed, 0), COALESCE(?, 0)) WHERE id = ?",
+                    "image_url = COALESCE(image_url, ?), speed = MAX(COALESCE(speed, 0), COALESCE(?, 0)), "
+                    "next_best_price = COALESCE(?, next_best_price), comment_count = COALESCE(?, comment_count) WHERE id = ?",
                     (d["title"], d.get("temperature"), tmax if tmax > -1e9 else None, d.get("price"),
-                     d.get("currency"), eur, cat, t, d.get("image_url"), d.get("speed"), row["id"]))
+                     d.get("currency"), eur, cat, t, d.get("image_url"), d.get("speed"), d.get("next_best_price"),
+                     d.get("comment_count"), row["id"]))
         return row["id"], False
     cur = con.execute(
         "INSERT INTO sightings (source, external_id, title, url, merchant, category_raw, category, temperature, "
         "temperature_max, price_seen, currency, price_eur, country, posted_at, first_seen_at, seen_at, raw_json, "
-        "image_url, speed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "image_url, speed, next_best_price, comment_count, via) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (source, d["external_id"], d["title"], d["url"], d.get("merchant"), d.get("category_raw"), cat,
          d.get("temperature"), d.get("temperature"), d.get("price"), d.get("currency"), eur, site_cfg.get("country"),
          d.get("posted_at"), t, t, json.dumps({k: d.get(k) for k in ("price_raw", "merchant")}, ensure_ascii=False),
-         d.get("image_url"), d.get("speed")))
+         d.get("image_url"), d.get("speed"), d.get("next_best_price"), d.get("comment_count"), d.get("via")))
     return cur.lastrowid, True
+
+
+def from_card(card, currency, via=None):
+    """Tarjeta de una página de Pepper (búsqueda, lista de nuevos) → el mismo formato que parse_feed."""
+    d = {"external_id": str(card["thread_id"]), "title": card.get("title") or "", "url": card.get("url") or "",
+         "merchant": card.get("merchant"), "category_raw": card.get("group"), "temperature": card.get("temperature"),
+         "price": card.get("price"), "currency": currency, "posted_at": card.get("published_at"),
+         "image_url": card.get("image_url"), "price_raw": None, "next_best_price": card.get("next_best_price"),
+         "comment_count": card.get("comment_count"), "via": via}
+    d["speed"] = speed(d["temperature"], d["posted_at"]) if not card.get("expired") else None
+    return d
 
 
 def link_product(con, sighting_id):
@@ -222,8 +236,40 @@ def read_site(con, polite, source, site_cfg, radar_cfg, table, budget):
                 stats["linked"] += 1
                 after = con.execute("SELECT COUNT(*) FROM products WHERE status = 'candidato'").fetchone()[0]
                 stats["candidates_new"] += max(0, after - before)
+    if site_cfg.get("new_page"):
+        new_page(con, polite, source, site_cfg, radar_cfg, table, budget, stats)
     fill_images(con)
     return stats
+
+
+def new_page(con, polite, source, site_cfg, radar_cfg, table, budget, stats):
+    """Lista de chollos nuevos (los últimos 30-50 minutos): guarda los que ya suben deprisa, antes de que lleguen
+    al feed «hot». Así se ven al nacer («🚀 Despega»)."""
+    from .chollometro import parse_cards
+    pep = radar_cfg.get("pepper", {})
+    m = radar_cfg.get("methods") or {}
+    min_speed = float(m.get("new_min_degrees_per_hour", 60))
+    r = polite.get(site_cfg["base"].rstrip("/") + site_cfg["new_page"])
+    r.raise_for_status()
+    cards = parse_cards(r.text, site_cfg["base"], site_cfg.get("deal_path", "/deals/"), site_cfg.get("image_host"))
+    cur = "GBP" if site_cfg.get("country") == "GB" else "EUR"
+    stats["new_page"] = len(cards)
+    for card in cards:
+        d = from_card(card, cur, via="nuevos")
+        if card.get("expired") or (d["speed"] or 0) < min_speed:
+            continue
+        sid, is_new = upsert_sighting(con, source, d, site_cfg, radar_cfg.get("categories"), table)
+        stats["kept"] += 1
+        stats["new"] += int(is_new)
+        s = con.execute("SELECT resolved, category FROM sightings WHERE id = ?", (sid,)).fetchone()
+        if s["resolved"] or not s["category"] or not merchant_ok(d.get("merchant"), pep.get("merchants")):
+            continue
+        if budget[0] <= 0:
+            continue
+        budget[0] -= 1
+        stats["resolved"] += 1
+        if resolve(con, polite, source, site_cfg, sid):
+            stats["linked"] += 1
 
 
 def fill_images(con):

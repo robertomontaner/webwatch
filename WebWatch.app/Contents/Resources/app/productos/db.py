@@ -148,6 +148,28 @@ MIGRATIONS = [
     """
     ALTER TABLE sightings ADD COLUMN via TEXT;
     """,
+    # 5 · precio de referencia y comentarios del chollo; alertas (búsquedas guardadas que repite el radar)
+    """
+    ALTER TABLE sightings ADD COLUMN next_best_price REAL;    -- precio de referencia que da la web (misma moneda)
+    ALTER TABLE sightings ADD COLUMN comment_count INTEGER;
+
+    CREATE TABLE alerts (
+        id INTEGER PRIMARY KEY,
+        query TEXT NOT NULL,
+        overrides TEXT,                                        -- JSON {site: texto} corregido a mano
+        every_hours REAL NOT NULL DEFAULT 6,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        last_run_at TEXT,
+        last_found INTEGER NOT NULL DEFAULT 0,                 -- candidatos nuevos en la última vuelta
+        total_found INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT
+    );
+    """,
+    # 6 · aviso de «para publicar» (una vez por producto)
+    """
+    ALTER TABLE products ADD COLUMN notified_at TEXT;
+    """,
 ]
 
 

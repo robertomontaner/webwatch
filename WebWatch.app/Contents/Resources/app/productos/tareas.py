@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 
 from nucleo.base import DATA, now
 from nucleo.fetch import Blocked, Polite
-from productos import ajustes, buscar, chollometro, fx, objetivos, pepper
+from productos import ajustes, alertas, buscar, candidatos, chollometro, fx, objetivos, pepper, publicar
 from productos.db import autocommit, session
 
 LOCK = DATA / ".radar.lock"
@@ -30,6 +30,8 @@ def _jobs(cfg):
     ec = cfg.get("es_check") or {}
     if ec.get("max_per_run", 10) and (pep.get("sites") or {}).get("chollometro"):
         out.append(("chollometro_check", float(ec.get("every_minutes", 60)) * 60, "chollometro", "es_check"))
+    al = cfg.get("alerts") or {}
+    out.append(("alertas", float(al.get("check_minutes", 30)) * 60, None, "alerts"))
     rc = pep.get("refresh") or {}
     if rc.get("max_per_run", 20):
         out.append(("pepper_refresh", float(rc.get("every_hours", 6)) * 3600, None, "refresh"))
@@ -72,6 +74,82 @@ def _notify_pause(source, msg, until):
         ww.notify_telegram(cfg, text)
     except Exception as e:  # noqa: BLE001
         print("Radar: no pude avisar de la pausa:", e, flush=True)
+
+
+def _publish_step(cfg, pep, polite, log):
+    """Tras leer: busca ya en Chollometro los candidatos nuevos de fuera y avisa de los que quedan «para publicar»."""
+    out = {}
+    base = ((pep.get("sites") or {}).get("chollometro") or {}).get("base")
+    pc = cfg.get("publish") or {}
+    try:
+        with autocommit() as con:
+            if base and not _paused(con, "chollometro"):
+                out["publish_check"] = publicar.check_new(con, polite, base, cfg.get("es_check") or {},
+                                                          int(pc.get("check_per_run", 10)))
+    except Blocked as e:
+        with session() as con:
+            until = _health(con, "chollometro", False, error=str(e), pause=True)
+        _notify_pause("chollometro", str(e), until)
+        out["publish_check"] = f"bloqueo: {e}"
+    except Exception as e:  # noqa: BLE001
+        out["publish_check"] = f"error: {type(e).__name__}: {e}"[:300]
+    if pc.get("notify", True):
+        try:
+            cands = candidatos.listing(fast=float((cfg.get("methods") or {}).get("fast_degrees_per_hour", 300)),
+                                       meth=cfg.get("methods"))
+            with session() as con:
+                out["publish_notified"] = publicar.notify_new(con, cands, cfg, _send_publish)
+        except Exception as e:  # noqa: BLE001
+            out["publish_notified"] = f"error: {type(e).__name__}: {e}"[:300]
+    log(f"[{now()}] Radar · para publicar: {out}", flush=True)
+    return out
+
+
+def _send_publish(text):
+    try:
+        import webwatch as ww
+        cfg = ww.load_config()
+        if cfg.get("notify_desktop", True):
+            ww.notify_desktop("WebWatch · 🥇 Para publicar", text.split("\n", 2)[0] + "\n" + text.split("\n")[1])
+        ww.notify_telegram(cfg, text)
+    except Exception as e:  # noqa: BLE001
+        print("Radar: no pude avisar de un chollo para publicar:", e, flush=True)
+
+
+def recheck(product_id):
+    """«¿Sigue libre?»: vuelve a buscar el producto en Chollometro ahora mismo."""
+    cfg = ajustes.load()
+    base = (((cfg.get("pepper") or {}).get("sites") or {}).get("chollometro") or {}).get("base")
+    with autocommit() as con:
+        if not base or _paused(con, "chollometro"):
+            raise ValueError("Chollometro está en pausa hasta mañana (bloqueó)")
+        p = con.execute("SELECT id, title FROM products WHERE id = ?", (int(product_id),)).fetchone()
+        if not p:
+            raise ValueError("producto no encontrado")
+        try:
+            st = chollometro.check_product(con, _search_client(cfg), base, p, cfg.get("es_check") or {})
+        except Blocked as e:
+            _health(con, "chollometro", False, error=str(e), pause=True)
+            raise ValueError("Chollometro ha bloqueado: se pausa hasta mañana") from e
+        m = con.execute("SELECT title, price, url FROM es_matches WHERE product_id = ? AND expired = 0 "
+                        "ORDER BY published_at DESC LIMIT 1", (p["id"],)).fetchone()
+    msg = {"sin_chollo": "✓ Sigue libre: no hay ningún chollo de esto en Chollometro",
+           "pasado": "✓ Sigue libre: solo hay chollos pasados (caducados)",
+           "activo": "🔥 Ya está publicado en Chollometro"}.get(st, "No se pudo comprobar")
+    return {"ok": True, "es_status": st, "message": msg, "active_url": m["url"] if (st == "activo" and m) else None}
+
+
+def _notify_alerts(found):
+    try:
+        import webwatch as ww
+        cfg = ww.load_config()
+        parts = [f"«{q}»: {n}" for q, n in found.items() if n]
+        text = "🔔 Alertas de chollos · candidatos nuevos " + ", ".join(parts) + ". Míralos en Productos → Candidatos."
+        if cfg.get("notify_desktop", True):
+            ww.notify_desktop("WebWatch · Alertas", text)
+        ww.notify_telegram(cfg, text)
+    except Exception as e:  # noqa: BLE001
+        print("Radar: no pude avisar de las alertas:", e, flush=True)
 
 
 def has_due():
@@ -127,6 +205,15 @@ def run_due(force=None, log=print):
                         summary[name] = chollometro.check_due(con, polite, pep["sites"]["chollometro"]["base"],
                                                               cfg.get("es_check") or {})
                         read_any = True  # puede cambiar los precios objetivo
+                    elif kind == "alerts":
+                        st, blocked = alertas.run_due(con, polite, cfg, table, lambda s: _paused(con, s), log)
+                        summary[name] = st
+                        read_any = read_any or any(st.values())
+                        for src, msg in blocked.items():
+                            until = _health(con, src, False, error=msg, pause=True)
+                            _notify_pause(src, msg, until)
+                        if any(st.values()):
+                            _notify_alerts(st)
                     elif kind == "refresh":
                         sites = [s for s in (pep.get("sites") or {}) if not _paused(con, s)]
                         summary[name] = {"refreshed": pepper.refresh_temperatures(con, polite, cfg, sites)} if sites else {}
@@ -149,8 +236,9 @@ def run_due(force=None, log=print):
                             "next_run_at = excluded.next_run_at, last_ok = excluded.last_ok, last_error = excluded.last_error",
                             (name, now(), _next(every), int(ok), err))
             log(f"[{now()}] Radar · {name}: {summary.get(name)} ({time.time() - started:.0f} s)", flush=True)
-        if read_any:  # chollometro_history: después de cada lectura de Pepper
-            with session() as con:
+        if read_any:
+            summary.update(_publish_step(cfg, pep, polite, log))
+            with session() as con:  # chollometro_history: después de cada lectura de Pepper
                 summary["chollometro_history"] = {"targets_changed": objetivos.update(con, cfg)}
         return summary
     finally:

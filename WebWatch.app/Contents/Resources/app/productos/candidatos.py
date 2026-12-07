@@ -7,6 +7,7 @@ import json
 from urllib.parse import urlparse
 
 from nucleo.base import now
+from productos import publicar
 from productos.db import session
 
 ACTIONS = {"vigilar": "vigilando", "descartar": "descartado", "no_vigilar": "no_vigilar", "recuperar": "candidato"}
@@ -20,20 +21,45 @@ def _shop(url):
     return host or None
 
 
-def methods_of(sources, es_status, fast):
-    """Cómo se descubrió: caliente fuera, ya fue chollo en España, sube rápido."""
+LOWEST = ["bestpreis", "tiefstpreis", "bestprice", "best price", "lowest price", "all time low", "all-time low",
+          "historic low", "minimo historico", "precio minimo", "precio mas bajo", "nuevo minimo"]
+
+
+def _fold(text):
+    import unicodedata
+    t = unicodedata.normalize("NFKD", (text or "").lower())
+    return "".join(c for c in t if not unicodedata.combining(c))
+
+
+def methods_of(sources, es_status, fast, title="", m=None):
+    """Cómo se descubrió (filtro «Método» del panel)."""
+    m = m or {}
     names = {s["source"] for s in sources}
-    out = ["buscado"] if any(s.get("searched") for s in sources) else []
+    out = []
+    if any(s.get("searched") for s in sources):
+        out.append("buscado")
+    if any(s.get("alerted") for s in sources):
+        out.append("alerta")
+    if any(s.get("born") for s in sources):
+        out.append("despega")
     if names & FOREIGN:
         out.append("fuera")
     if "chollometro" in names or es_status in ("activo", "pasado"):
         out.append("espana")
     if any((s.get("speed") or 0) >= fast for s in sources):
         out.append("rapido")
+    if any((s.get("discount") or 0) >= float(m.get("big_discount", 0.4)) for s in sources):
+        out.append("descuento")
+    words = m.get("lowest_words") or LOWEST
+    text = _fold(" ".join([title or ""] + [s.get("titles") or "" for s in sources]))
+    if any(_fold(w) in text for w in words):
+        out.append("minimo")
+    if len(names & {"mydealz", "hotukdeals", "chollometro"}) >= 2:
+        out.append("paises")
     return out
 
 
-def listing(statuses=("candidato",), limit=150, fast=60):
+def listing(statuses=("candidato",), limit=150, fast=60, meth=None):
     marks = ",".join("?" * len(statuses))
     with session() as con:
         prods = con.execute(f"SELECT * FROM products WHERE status IN ({marks}) ORDER BY updated_at DESC LIMIT 500",
@@ -44,7 +70,12 @@ def listing(statuses=("candidato",), limit=150, fast=60):
         pm = ",".join("?" * len(ids))
         srows = con.execute(f"""
             SELECT product_id, source, COUNT(*) AS n, MAX(COALESCE(temperature_max, temperature)) AS temp,
-                   MAX(speed) AS speed, MIN(price_eur) AS price_eur, MAX(image_url) AS image_url, MAX(via = 'buscador') AS searched, MAX(seen_at) AS last_seen,
+                   MAX(speed) AS speed, MIN(price_eur) AS price_eur, MAX(image_url) AS image_url, MAX(via = 'buscador') AS searched,
+                   MAX(via LIKE 'alerta%') AS alerted, MAX(via = 'nuevos') AS born,
+                   MAX(CASE WHEN next_best_price > 0 AND price_seen > 0 AND price_seen < next_best_price
+                            THEN 1 - price_seen / next_best_price END) AS discount,
+                   MAX(next_best_price) AS next_best_price, MAX(comment_count) AS comments,
+                   GROUP_CONCAT(title, ' | ') AS titles, MAX(seen_at) AS last_seen,
                    MIN(first_seen_at) AS first_seen, MIN(posted_at) AS posted_at,
                    GROUP_CONCAT(DISTINCT shop_url) AS shops,
                    (SELECT url FROM sightings s2 WHERE s2.product_id = s.product_id AND s2.source = s.source
@@ -86,10 +117,21 @@ def listing(statuses=("candidato",), limit=150, fast=60):
             "last_seen": max([s["last_seen"] for s in srcs] or [p["updated_at"]]),
             "es_status": p["es_status"] if checked else None, "es_checked_at": p["es_checked_at"],
             "es_matches": matches[:5],
-            "methods": methods_of(srcs, p["es_status"] if checked else None, fast),
+            "methods": methods_of(srcs, p["es_status"] if checked else None, fast, p["title"], meth),
+            "discount": max([s["discount"] or 0 for s in srcs] or [0]) or None,
             # Caliente fuera y, buscado en Chollometro, sin chollo activo: aquí vamos por delante (comprobado)
             "ahead_of_es": bool(names & FOREIGN) and checked and p["es_status"] != "activo",
+            "lane": publicar.lane_of(names, checked, p["es_status"] if checked else None),
+            "notified_at": p["notified_at"],
         })
+        c = out[-1]
+        posted = [s["posted_at"] for s in srcs if s["posted_at"] and s["source"] in FOREIGN] or \
+                 [s["posted_at"] for s in srcs if s["posted_at"]]
+        c["age_h"] = publicar.age_hours(min(posted)) if posted else None
+        c["priority"] = publicar.priority(c["speed"], c["age_h"])
+    for c in out:
+        for s in c["sources"]:
+            s.pop("titles", None)  # solo para calcular los métodos
     out.sort(key=lambda c: c["last_seen"] or "", reverse=True)
     out.sort(key=lambda c: (-int(c["ahead_of_es"]), -c["n_sources"], -c["max_temp"]))  # estable: empata por reciente
     return out[:limit]

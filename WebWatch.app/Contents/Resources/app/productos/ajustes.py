@@ -22,6 +22,21 @@ def _merge(base, over):
     return out
 
 
+# Valores de fábrica que cambiaron: radar.yaml es una copia completa, así que si aún tiene el valor antiguo (no lo
+# tocaste) se usa el nuevo. (ruta, valor antiguo)
+OLD_DEFAULTS = [(("methods", "fast_degrees_per_hour"), 60)]
+
+
+def _upgrade(user):
+    for path, old in OLD_DEFAULTS:
+        d = user
+        for k in path[:-1]:
+            d = d.get(k) if isinstance(d, dict) else None
+        if isinstance(d, dict) and d.get(path[-1]) == old:
+            del d[path[-1]]
+    return user
+
+
 def load():
     default = yaml.safe_load(DEFAULT_PATH.read_text(encoding="utf-8")) or {}
     up = user_path()
@@ -35,7 +50,7 @@ def load():
         raise ValueError(f"radar.yaml tiene un error de formato: {e}") from e
     if not isinstance(user, dict):
         raise ValueError("radar.yaml no tiene el formato esperado")
-    return _merge(default, user)
+    return _merge(default, _upgrade(user))
 
 
 def category_for(site_map, categories, raw_category, title):

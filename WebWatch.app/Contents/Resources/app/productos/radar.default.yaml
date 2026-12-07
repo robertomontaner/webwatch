@@ -26,6 +26,7 @@ pepper:
   pause_seconds: [2, 5]
   sites:
     mydealz:
+      new_page: /alles          # lista de nuevos («🚀 Despega»)
       deal_path: /deals/
       base: https://www.mydealz.de
       image_host: static.mydealz.de
@@ -40,6 +41,7 @@ pepper:
         Lebensmittel & Haushalt: hogar_limpieza
         Auto & Motorrad: coche
     hotukdeals:
+      new_page: /new          # lista de nuevos («🚀 Despega»)
       deal_path: /deals/
       base: https://www.hotukdeals.com
       image_host: images.hotukdeals.com
@@ -53,6 +55,7 @@ pepper:
         Home & Living: hogar_limpieza
         Car & Motorcycle: coche
     chollometro:
+      new_page: /nuevos          # lista de nuevos («🚀 Despega»)
       deal_path: /ofertas/
       base: https://www.chollometro.com
       image_host: static.chollometro.com
@@ -91,7 +94,26 @@ search:
 
 # Cómo se descubrió cada candidato (filtro «Método» del panel)
 methods:
-  fast_degrees_per_hour: 60   # «Sube rápido»: grados por hora desde que se publicó
+  fast_degrees_per_hour: 300  # «Sube rápido»: grados por hora desde que se publicó (la mitad va a 150-200)
+  new_min_degrees_per_hour: 60  # «Despega»: de la lista de nuevos solo se guardan los que suben a este ritmo
+  big_discount: 0.4           # «Gran descuento»: 40 % o más por debajo del precio de referencia de la web
+  # «Mínimo histórico»: palabras del título (minúsculas, sin tildes)
+  lowest_words: [bestpreis, tiefstpreis, bestprice, best price, lowest price, all time low, all-time low,
+                 historic low, minimo historico, precio minimo, precio mas bajo, nuevo minimo]
+
+# Para publicar: lo caliente fuera que aún no tiene chollo activo en Chollometro
+publish:
+  check_per_run: 10           # candidatos nuevos de fuera que se buscan en Chollometro en cada vuelta, al momento
+  notify: true                # aviso (escritorio y Telegram) de cada nuevo «para publicar», una vez
+  min_speed: 300              # se avisa si sube a este ritmo (°/h) o ya pasó su min_temperature, o si «Despega»
+  max_age_hours: 6            # solo chollos de fuera publicados hace menos de esto (si no, ya no eres el primero)
+  max_per_run: 5              # avisos como mucho por vuelta
+
+# Alertas: búsquedas guardadas que el radar repite solo
+alerts:
+  check_minutes: 30           # cada cuánto se mira si a alguna le toca
+  max_new_per_alert: 5        # candidatos nuevos como mucho por alerta y vuelta (cada uno, una petición)
+  max_age_days: 3             # solo chollos publicados en los últimos días
 
 # Precio objetivo de los candidatos a partir de chollos pasados
 targets:

@@ -85,6 +85,7 @@ def parse_cards(page_html, base="https://www.chollometro.com", deal_path="/ofert
         out[tid] = {
             "thread_id": tid, "title": t.get("title"), "price": t.get("price") or None,
             "next_best_price": t.get("nextBestPrice") or None,
+            "comment_count": t.get("commentCount"),
             "temperature": t.get("temperature"), "expired": bool(t.get("isExpired")),
             "published_at": datetime.fromtimestamp(pub).strftime("%Y-%m-%d %H:%M:%S") if pub else None,
             "merchant": merchant or t.get("linkHost"), "link_host": t.get("linkHost"),

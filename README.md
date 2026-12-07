@@ -1,4 +1,4 @@
-# 👁 WebWatch 3.4 para Mac
+# 👁 WebWatch 3.5 para Mac
 
 Vigila páginas web y te avisa cuando cambian: el estado de la obra de tu piso, ofertas en Amazon o AliExpress, stock... Funciona **sin IA**: solo aplica las reglas que tú le pones. Todo se queda en tu Mac.
 
@@ -62,19 +62,24 @@ Con el Mac dormido no puede revisar.
 
 Todo está en `~/Library/Application Support/WebWatch/`. Para abrir esa carpeta: Ajustes → Abrir carpeta.
 
-## Radar de chollos (Productos → Candidatos)
+## Radar de chollos (Productos → 🥇 Para publicar)
 
-WebWatch busca solo productos con interés y te los deja en **Productos → Candidatos** para que decidas:
+WebWatch busca solo productos con interés y te los deja en **Productos** para que decidas:
+
+- **🥇 Para publicar:** lo que está caliente en mydealz o hotukdeals y aún no tiene chollo activo en Chollometro: lo que puedes publicar tú antes que nadie. Cada candidato nuevo de fuera se busca en Chollometro en la misma vuelta (mientras se busca pone «⏳ Comprobando…»; después, «🥇 Libre»). Por defecto se ordena por *Prioridad*: lo más reciente y lo que sube más rápido arriba.
+- **⏳ Próxima bajada:** lo que ya tiene un chollo activo en Chollometro o salió allí. No es momento de publicarlo; vigílalo y te aviso cuando en amazon.es baje de su mejor precio.
+- **Aviso al momento:** cuando entra en «Para publicar» algo publicado fuera hace menos de 6 horas y caliente (por encima de los grados mínimos de su web, 300°/h o más, o 🚀 *Despega*), te llega un aviso en el escritorio y en Telegram con el precio, la temperatura y los enlaces a la Amazon de la oferta, a amazon.es y al chollo. Una sola vez por producto, como mucho 5 por vuelta. Se cambia en `radar.yaml`, `publish`.
+- **¿Sigue libre?:** vuelve a buscarlo en Chollometro en el momento, justo antes de publicarlo. Si ya lo ha subido alguien, pasa a «Próxima bajada». WebWatch nunca publica nada en Chollometro: eso lo haces tú.
 
 - **De dónde salen:** los chollos que están subiendo en **mydealz** (Alemania), **hotukdeals** (Reino Unido) y **Chollometro**, por RSS, cada 20-30 minutos. Solo los de Amazon y de tus categorías (tecnología, hogar y limpieza, coche).
 - **Cómo llega a Amazon.es:** el enlace del chollo lleva el ASIN; con él se crea el candidato con `amazon.es/dp/ASIN`. No se pide nada a Amazon hasta que lo vigilas. Los vistos en otra Amazon salen como «sin comprobar en amazon.es».
 - **Vista en tabla:** foto, título, de qué Amazon viene, dónde se descubrió, temperatura, qué hay en Chollometro y precio. A la izquierda, filtros por bloques como en una tienda (tipo, método, web, tienda y estado en Chollometro, con el número de cada uno) y arriba, ordenar por precio, grados, velocidad, cercanía al objetivo o lo más reciente.
 - **🔔 Aviso a:** el precio objetivo. Si lo vigilas, te aviso cuando en amazon.es baje a ese precio o menos. Sale del chollo más barato que tuvo en Chollometro; si no tuvo ninguno, del precio del chollo de fuera pasado a euros.
-- **Métodos de descubrimiento:** 🌍 *Caliente fuera* (sale en mydealz o hotukdeals), 🇪🇸 *Ya fue chollo en España* (está o estuvo en Chollometro), ⚡ *Sube rápido* (gana 60° o más por hora desde que se publicó; se cambia en `radar.yaml`, `methods`) y 🔎 *Lo buscaste* (lo añadiste desde el buscador).
-- **Buscador (Productos → 🔎 Buscar):** escribe lo que buscas («aspirador portátil», «Dyson V15») y lo busca a la vez en Chollometro, mydealz y hotukdeals, chollos activos y pasados. Para Alemania y Reino Unido traduce la búsqueda al alemán y al inglés con el **traductor de macOS, sin conexión** (🍎; necesita macOS 26 y los idiomas descargados en Ajustes del Sistema → General → Idioma y región → Idiomas de traducción). Si no está, usa un diccionario de palabras de producto (📖; amplíalo en `radar.yaml` → `search.dictionary`). Puedes corregir el texto antes de repetir, y se quitan los resultados que no tienen que ver con lo buscado. Los de Amazon se añaden a Candidatos con un clic.
+- **Métodos de descubrimiento:** 🌍 *Caliente fuera* (sale en mydealz o hotukdeals), 🇪🇸 *Ya fue chollo en España* (está o estuvo en Chollometro), ⚡ *Sube rápido* (gana 300° o más por hora desde que se publicó), 🚀 *Despega* (pillado en la lista de nuevos subiendo deprisa, antes de llegar a «hot»), 💸 *Gran descuento* (40 % o más por debajo del precio de referencia de la web), 📉 *Mínimo histórico* (el título dice Bestpreis, lowest price, mínimo histórico…), 🌐 *En varios países* (chollo en dos webs o más), 🔎 *Lo buscaste* y 🔔 *Alerta*. Los umbrales se cambian en `radar.yaml`, `methods`.
+- **🔔 Alertas:** en Buscar, «Guardar como alerta» hace que el radar repita esa búsqueda cada 6 horas y traiga al radar los chollos de Amazon nuevos (de los últimos 3 días y sin caducar), con aviso en el escritorio y en Telegram. Se pausan o borran desde la misma pantalla.
+- **Buscador (Productos → 🔎 Buscar):** escribe lo que buscas («aspirador portátil», «Dyson V15») y lo busca a la vez en Chollometro, mydealz y hotukdeals, chollos activos y pasados. Para Alemania y Reino Unido traduce la búsqueda al alemán y al inglés con el **traductor de macOS, sin conexión** (🍎; necesita macOS 26 y los idiomas descargados en Ajustes del Sistema → General → Idioma y región → Idiomas de traducción). Si no está, usa un diccionario de palabras de producto (📖; amplíalo en `radar.yaml` → `search.dictionary`). Puedes corregir el texto antes de repetir, y se quitan los resultados que no tienen que ver con lo buscado. Los de Amazon se añaden al radar con un clic.
 - **Vista previa:** los enlaces ↗ (el chollo, Chollometro, la Amazon de la oferta y amazon.es) se abren en una ventanita encima del panel, con «Abrir en el navegador» y «Cerrar» (o Esc). Cada candidato enlaza a la Amazon del país del chollo y a amazon.es, para comparar precios a ojo.
 - **Comprobación en Chollometro:** cada candidato se busca por su título en Chollometro (una vez cada 2 días, hasta 10 por hora). Se guardan los chollos parecidos con su precio, grados, fecha y si caducaron. Estado: *Sin chollo*, *Chollos pasados* (con el mínimo) o *Activo ahora* (hay uno vigente: no es momento de publicarlo).
-- **Antes que Chollometro:** solo sale si está caliente fuera **y** se ha buscado en Chollometro sin encontrar un chollo activo. Si aún no se ha comprobado, pone «Sin comprobar».
 - **Precio objetivo:** el más bajo al que fue chollo en Chollometro; si no hay, el de mydealz/hotukdeals pasado a euros (orientativo). El que pongas tú nunca se cambia.
 - **Botones:** *Vigilar* (pasa a Vigilando y avisa al llegar al objetivo o a su mínimo), *Ahora no* (sale de la lista, pero vuelve si aparece en otro chollo) y *Nunca* (no vuelve aunque salga en más chollos). Los dos últimos se pueden deshacer en Descartados. Con **↻ Actualizar radar** no esperas a la siguiente vuelta.
 - **Ajustes:** categorías, palabras clave, umbrales de grados y frecuencias en `radar.yaml` (Ajustes → Abrir carpeta).

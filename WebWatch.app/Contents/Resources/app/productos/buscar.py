@@ -122,9 +122,10 @@ def search(polite, cfg, query, overrides=None, table=None, log=print, auto=None)
     return out
 
 
-def add(con, polite, cfg, site, item, table=None):
+def add(con, polite, cfg, site, item, table=None, via="buscador"):
     """Añade un resultado de la búsqueda como candidato: busca su enlace a la tienda y, si es Amazon, el ASIN.
-    Devuelve (product_id, mensaje). Lo añades tú, así que vuelve aunque lo hubieras descartado."""
+    Devuelve (product_id, mensaje). Si lo añades tú (via «buscador») vuelve aunque lo hubieras descartado; si lo
+    trae una alerta, se respeta «Nunca» y lo que ya vigilas."""
     sites = (cfg.get("pepper") or {}).get("sites") or {}
     sc = sites.get(site)
     if not sc or not str(item.get("thread_id") or "").isdigit():
@@ -132,17 +133,14 @@ def add(con, polite, cfg, site, item, table=None):
     host = urlparse(item.get("url") or "").netloc
     if host and host != urlparse(sc["base"]).netloc:
         raise ValueError("el enlace no es de esa web")
-    d = {"external_id": str(item["thread_id"]), "title": item.get("title") or "", "url": item.get("url") or "",
-         "merchant": item.get("merchant"), "category_raw": item.get("group"), "temperature": item.get("temperature"),
-         "price": item.get("price"), "currency": CURRENCY.get(sc.get("country"), "EUR"),
-         "posted_at": item.get("published_at"), "image_url": item.get("image_url"), "price_raw": None}
-    d["speed"] = pepper.speed(d["temperature"], d["posted_at"]) if not item.get("expired") else None
+    d = pepper.from_card(item, CURRENCY.get(sc.get("country"), "EUR"), via=via)
     sid, _ = pepper.upsert_sighting(con, site, d, sc, cfg.get("categories"), table)
-    con.execute("UPDATE sightings SET via = 'buscador' WHERE id = ?", (sid,))
+    con.execute("UPDATE sightings SET via = ? WHERE id = ?", (via, sid))
     s = con.execute("SELECT resolved, product_id FROM sightings WHERE id = ?", (sid,)).fetchone()
     pid = s["product_id"] if s["resolved"] else pepper.resolve(con, polite, site, sc, sid)
     if not pid:
         return None, "No es de Amazon: de momento solo se vigilan productos de Amazon"
-    con.execute("UPDATE products SET status = 'candidato', updated_at = ? WHERE id = ? AND status <> 'vigilando'",
-                (now(), pid))
+    keep = ("vigilando",) if via == "buscador" else ("vigilando", "no_vigilar")
+    con.execute(f"UPDATE products SET status = 'candidato', updated_at = ? WHERE id = ? "
+                f"AND status NOT IN ({','.join('?' * len(keep))})", (now(), pid, *keep))
     return pid, "Añadido a candidatos"
