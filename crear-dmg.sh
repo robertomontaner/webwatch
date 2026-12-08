@@ -24,17 +24,6 @@ xattr -dr com.apple.quarantine "$HERE" 2>/dev/null || true
 ditto "$APP" "$STAGE/WebWatch.app"
 chmod +x "$STAGE/WebWatch.app/Contents/MacOS/WebWatch" "$STAGE/WebWatch.app/Contents/Resources/setup.sh"
 xattr -cr "$STAGE/WebWatch.app"
-# Traductor sin conexión (Swift, framework Translation de macOS 26). Si este Mac no puede compilarlo, la app usa
-# su diccionario o lo compila ella misma la primera vez.
-if command -v swiftc >/dev/null; then
-  mkdir -p "$STAGE/WebWatch.app/Contents/Resources/app/bin"
-  if swiftc -parse-as-library -O "$APP/Contents/Resources/app/nucleo/traducir.swift" \
-       -o "$STAGE/WebWatch.app/Contents/Resources/app/bin/traducir" 2>/dev/null; then
-    echo "   ${G}✓${N} traductor compilado"
-  else
-    echo "   ${Y}!${N} no se pudo compilar el traductor (la app usará su diccionario)"
-  fi
-fi
 if [ "$IDENTITY" = "-" ]; then
   codesign --force --deep --sign - "$STAGE/WebWatch.app"
 else

@@ -56,7 +56,7 @@ from nucleo.fetch import (_chrome_bin, _is_product, _kill_leftover_chrome, _kill
                           _launch_chrome_cdp, _ld_nodes, _spawn_disclaimed)
 from nucleo.notify import *  # noqa: F401,F403
 import paginas  # noqa: E402  módulo A: cambios de contenido
-from productos import alertas, candidatos, catalogo, migracion, tareas  # noqa: E402  módulo B: productos
+from productos import candidatos, catalogo, migracion, tareas  # noqa: E402  módulo B: productos
 from productos.db import db_path as catalogo_db_path  # noqa: E402
 
 
@@ -727,16 +727,20 @@ def build_view():
         sites = (rcfg.get("pepper") or {}).get("sites") or {}
         fast = float((rcfg.get("methods") or {}).get("fast_degrees_per_hour", 60))
         meth = rcfg.get("methods") or {}
-        radar = {"candidates": candidatos.listing(fast=fast, meth=meth), "health": candidatos.health(), "running": RADAR_RUN["on"],
+        on = set(sites)
+        radar = {"candidates": candidatos.listing(fast=fast, meth=meth, sources=on),
+                 "foreign": bool(on & candidatos.FOREIGN), "health": candidatos.health(), "running": RADAR_RUN["on"],
                  "min_temp": {k: (v or {}).get("min_temperature") for k, v in sites.items()}, "fast": fast,
                  "categories": list((rcfg.get("categories") or {}).keys()),
                  "sites": {k: (v or {}).get("base") for k, v in sites.items()},
-                 "alerts": alertas.listing(),
                  "discover": tareas.discover_view(),
-                 "discarded": candidatos.listing(("descartado", "archivado", "no_vigilar"), limit=100, fast=fast, meth=meth)}
+                 "monitor": tareas.monitor_view(),
+                 "discarded": candidatos.listing(("descartado", "archivado", "no_vigilar"), limit=100, fast=fast, meth=meth,
+                                                sources=on)}
     except Exception as e:  # noqa: BLE001
         radar = {"error": str(e), "candidates": [], "discarded": [], "health": {"sources": [], "jobs": []},
-                 "discover": {"items": [], "interests": [], "done": []}}
+                 "discover": {"bajadas": [], "tendencias": [], "chollometro": [], "done": []},
+                 "monitor": {"interests": []}}
     return {"config": public_cfg(cfg), "watches": watches, "history": hist[-500:][::-1], "radar": radar,
             "unseen": sum(1 for h in alerts if h["t"] > seen),
             "alerts_today": sum(1 for h in alerts if h["t"].startswith(today)),
@@ -1011,14 +1015,10 @@ class Handler(BaseHTTPRequestHandler):
                     RADAR_RUN["on"] = False
             threading.Thread(target=work, daemon=True).start()
             return {"ok": True, "running": True}
-        if path == "/api/radar/search":  # buscador: un producto en todas las webs a la vez
-            return tareas.search(b.get("q"), b.get("overrides") or {})
-        if path == "/api/product/recheck":  # «¿Sigue libre?»: vuelve a buscarlo en Chollometro ahora
-            return tareas.recheck(b.get("id"))
-        if path == "/api/radar/alert":  # alertas: búsquedas guardadas que repite el radar
-            return alertas.act(b)
-        if path == "/api/radar/add":  # añadir un resultado del buscador a candidatos
-            return tareas.add_from_search(b.get("site"), b.get("item") or {})
+        if path == "/api/monitor/search":  # 🎯 buscar = añadir interés y buscarlo ya
+            return tareas.monitor_search(b.get("q"))
+        if path == "/api/monitor/act":  # 🎯 borrar / pausar / editar un interés, «No es esto» en un resultado
+            return tareas.monitor_act(b)
         if path == "/api/product/act":
             return candidatos.act(int(b.get("id")), b.get("action"))
         if path == "/api/discover/act":  # ✨ Descubrir: vigilar / no me interesa / recuperar

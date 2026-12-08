@@ -58,33 +58,6 @@ def test_velocidad_imagen_y_metodos(ww):
     assert m([{"source": "chollometro", "speed": None}], "sin_chollo", 60) == ["espana"]
 
 
-def test_comprobacion_en_chollometro_y_antes_que_chollometro(radar, data, ww):  # noqa: F811
-    radar.run_due()
-    con = db(data)
-    st = {r["asin"]: r["es_status"] for r in con.execute("SELECT asin, es_status FROM products")}
-    # el de Chollometro sale en su propia búsqueda (publicado hoy, sin caducar) → activo
-    assert st["B0GJDT9TWS"] == "activo"
-    # los extranjeros no aparecen en la búsqueda → sin chollo en España
-    assert st["B0C3CZX7GS"] == "sin_chollo" and st["B07WF7L8BK"] == "sin_chollo"
-    cands = {c["asin"]: c for c in ww.candidatos.listing()}
-    es = cands["B0GJDT9TWS"]
-    assert len(es["es_matches"]) == 4 and es["ahead_of_es"] is False and "espana" in es["methods"]
-    assert es["image_url"]
-    de = cands["B0C3CZX7GS"]
-    assert de["ahead_of_es"] is True and "fuera" in de["methods"]
-
-
-def test_sin_comprobar_no_dice_antes_que_chollometro(radar, data, ww, monkeypatch):  # noqa: F811
-    import json
-    from productos import ajustes
-    cfg = json.loads(json.dumps(RADAR))
-    cfg["publish"] = {"check_per_run": 0}  # sin la comprobación inmediata
-    monkeypatch.setattr(ajustes, "load", lambda: cfg)
-    radar.run_due(force=["pepper:mydealz"])
-    de = next(c for c in ww.candidatos.listing() if c["asin"] == "B0C3CZX7GS")
-    assert de["es_status"] is None and de["ahead_of_es"] is False
-
-
 def test_ahora_no_vuelve_y_nunca_no(radar, data, ww):  # noqa: F811
     from productos import db as pdb
     from productos import pepper

@@ -1,15 +1,9 @@
-"""Fase 3d: métodos nuevos (despega, descuento, mínimo histórico, varios países) y alertas."""
+"""Fase 3d: métodos (despega, descuento, mínimo histórico, varios países) y valores de fábrica."""
 import json
 
 import pytest
 
 from test_fase3_pepper import RADAR, FakePolite, db, radar  # noqa: F401  (fixture)
-
-
-@pytest.fixture(autouse=True)
-def sin_traductor_macos(monkeypatch):
-    from nucleo import traduccion
-    monkeypatch.setattr(traduccion, "translate", lambda text, src, dst, timeout=20: (None, "no_disponible"))
 
 
 def test_metodos_nuevos(ww):
@@ -45,32 +39,6 @@ def test_lista_de_nuevos_trae_los_que_despegan(radar, data, ww, monkeypatch):  #
     rows = con.execute("SELECT external_id, comment_count FROM sightings WHERE via = 'nuevos'").fetchall()
     assert [r[0] for r in rows] == ["2098819"] and rows[0][1] is not None
     assert con.execute("SELECT next_best_price FROM sightings WHERE external_id = '2106861'").fetchone()[0] is not None
-
-
-def test_alertas_anadir_y_repetir(radar, data, ww, monkeypatch):  # noqa: F811
-    from productos import ajustes, alertas
-    cfg = json.loads(json.dumps(RADAR))
-    cfg["alerts"] = {"max_age_days": 100000, "max_new_per_alert": 5}
-    monkeypatch.setattr(ajustes, "load", lambda: cfg)
-    assert alertas.act({"action": "add", "query": "long gone days"})["ok"]
-    with pytest.raises(ValueError):
-        alertas.act({"action": "add", "query": "Long Gone  Days"})  # repetida
-    res = radar.run_due(force=["alertas"])
-    assert res["alertas"] == {"long gone days": 1}  # solo uno de los 4 es de Amazon con ASIN conocido
-    c = next(c for c in ww.candidatos.listing() if c["asin"] == "B0GJDT9TWS")
-    assert "alerta" in c["methods"]
-    a = alertas.listing()[0]
-    assert a["last_found"] == 1 and a["total_found"] == 1 and "mydealz" in (a["last_error"] or "")
-    # no le toca otra vez hasta dentro de 6 h; forzándola, no repite lo que ya tiene
-    assert radar.run_due(force=["alertas"])["alertas"] == {}
-    con = db(data)
-    con.execute("UPDATE alerts SET last_run_at = NULL")
-    con.commit()
-    assert radar.run_due(force=["alertas"])["alertas"] == {"long gone days": 0}
-    # «Nunca» se respeta aunque la alerta lo vuelva a encontrar
-    ww.candidatos.act(c["id"], "no_vigilar")
-    alertas.act({"action": "delete", "id": a["id"]})
-    assert alertas.listing() == []
 
 
 def test_valor_de_fabrica_antiguo_se_actualiza(ww, data):

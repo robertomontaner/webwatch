@@ -1,4 +1,4 @@
-# 👁 WebWatch 3.6 para Mac
+# 👁 WebWatch 3.7 para Mac
 
 Vigila páginas web y te avisa cuando cambian: el estado de la obra de tu piso, ofertas en Amazon o AliExpress, stock... Funciona **sin IA**: solo aplica las reglas que tú le pones. Todo se queda en tu Mac.
 
@@ -62,49 +62,31 @@ Con el Mac dormido no puede revisar.
 
 Todo está en `~/Library/Application Support/WebWatch/`. Para abrir esa carpeta: Ajustes → Abrir carpeta.
 
-## Descubrir en amazon.es (Productos → ✨ Descubrir)
+## Productos: Descubrir y Monitorizar
 
-Para encontrar cosas antes de que nadie las publique, WebWatch mira directamente amazon.es:
+En **Productos** hay dos funciones y tu lista de lo que vigilas:
 
-- **Qué lee:** cada hora, las **Ofertas** de tus departamentos (Electrónica, Informática, Hogar y cocina, Coche y moto). Cada 3 horas, **Más vendidos** y **Novedades** de esas categorías. Lo hace con el navegador del bot, en segundo plano y con pausas: unas 12 páginas cada 3 horas. Si Amazon pide un captcha, se pausa hasta el día siguiente y te avisa; nunca intenta saltárselo.
-- **Historial propio:** cada producto se apunta con su precio cada vez que se ve. Así WebWatch sabe cuándo algo está más barato que nunca, aunque Amazon no lo diga.
-- **Señales:**
-  - 💥 *Error de precio*: la mitad o menos de su precio mediano, o un 70 % menos que el recomendado.
-  - 📉 *Bajada*: por debajo del mínimo que ha visto WebWatch.
-  - 💸 *Descuento*: 30 % o más.
-  - ⚡ *Flash*: oferta flash o por tiempo limitado.
-  - 📈 *Sube en ventas*: gana puestos en Más vendidos o entra en el top 20.
-  - 🆕 *Novedad*.
-  - ❤️ *Te puede gustar*.
-- **❤️ Te puede gustar:** sale de lo que buscas en 🔎 Buscar (cada búsqueda se guarda en tu Mac), tus alertas y lo que vigilas. «No me interesa» le enseña lo contrario. Arriba ves las palabras que más pesan.
-- **Nota (0-100):** descuento, señales, lo que encaja contigo y las opiniones. Por defecto lo mejor sale arriba.
-- **Chollometro:** en cada vuelta se buscan en Chollometro los mejores aún sin comprobar (🥇 *Libre* o 🔥 *Ya publicado*). También puedes pulsar «¿Está en Chollometro?» o «¿Sigue libre?».
-- **Aviso al momento** (escritorio y Telegram): un 💥 error de precio, o algo que te gusta cuando baja. Solo si está libre en Chollometro y el vendedor tiene opiniones. Una vez por producto; vuelve a avisar si baja otro 10 %.
-- **Botones:** *Vigilar* (pasa a Vigilando en amazon.es) y *No me interesa*. Los dos se ven en «Vigilados y descartados».
-- Departamentos, listas y umbrales se cambian en `radar.yaml`, apartado `amazon`. Para apagarlo, `enabled: false`.
+### ✨ Descubrir (lo busca la app sola)
 
-## Radar de chollos (Productos → 🥇 Para publicar)
+- **📉 Bajadas en amazon.es:** cada hora lee las **Ofertas** de tus departamentos (Electrónica, Informática, Hogar y cocina, Coche y moto) y apunta el precio de cada producto. Solo salen las bajadas de verdad: más barato que nunca según el historial de WebWatch, o un 25 % menos que su precio mediano. Y solo con buenas opiniones (4★ o más y 50 opiniones o más).
+- **🔥 Arrasa en Chollometro:** chollos de más de 300° de las últimas 48 horas.
+- **📈 Sube en ventas en amazon.es:** cada 3 horas lee **Más vendidos**; salen los productos que ganan puestos o entran en el top 20.
+- **Aviso al momento** (escritorio y Telegram): solo un 💥 *posible error de precio* (la mitad de su precio mediano, o un 70 % menos que el recomendado) con buenas opiniones y sin chollo activo en Chollometro.
+- Botones: *Vigilar* (pasa a Vigilando) y *No me interesa*.
 
-WebWatch también lee las webs de chollos y te deja en **Productos** lo que puedes publicar tú:
+### 🎯 Monitorizar (tus intereses)
 
-- **🥇 Para publicar:** lo que está caliente en mydealz o hotukdeals y aún no tiene chollo activo en Chollometro: lo que puedes publicar tú antes que nadie. Cada candidato nuevo de fuera se busca en Chollometro en la misma vuelta (mientras se busca pone «⏳ Comprobando…»; después, «🥇 Libre»). Por defecto se ordena por *Prioridad*: lo más reciente y lo que sube más rápido arriba.
-- **⏳ Próxima bajada:** lo que ya tiene un chollo activo en Chollometro o salió allí. No es momento de publicarlo; vigílalo y te aviso cuando en amazon.es baje de su mejor precio.
-- **Aviso al momento:** cuando entra en «Para publicar» algo publicado fuera hace menos de 6 horas y caliente (por encima de los grados mínimos de su web, 300°/h o más, o 🚀 *Despega*), te llega un aviso en el escritorio y en Telegram con el precio, la temperatura y los enlaces a la Amazon de la oferta, a amazon.es y al chollo. Una sola vez por producto, como mucho 5 por vuelta. Se cambia en `radar.yaml`, `publish`.
-- **¿Sigue libre?:** vuelve a buscarlo en Chollometro en el momento, justo antes de publicarlo. Si ya lo ha subido alguien, pasa a «Próxima bajada». WebWatch nunca publica nada en Chollometro: eso lo haces tú.
+- Escribe lo que quieres seguir («consola nintendo switch 2», «aspiradora robot») y pulsa **Buscar y seguir**: lo busca al momento en amazon.es y en Chollometro y queda guardado como interés. Lo que buscabas antes también aparece aquí; quita lo que no quieras con ✕ o páusalo con ⏸.
+- **Solo lo relevante:** coge los 20 primeros resultados de amazon.es (sin patrocinados) y quita lo que cuesta mucho menos que lo normal para esa búsqueda (si buscas una consola, fuera los juegos, mandos y fundas). Con ⚙️ pones palabras a excluir y un precio mínimo o máximo. «No es esto» quita un resultado.
+- El radar repite cada interés **cada 6 horas** y te avisa en el escritorio y en Telegram cuando algo **baja un 5 %** de lo que costaba, cuando baja de tu precio máximo o cuando sale un chollo nuevo en Chollometro.
+- Los ajustes están en `radar.yaml` (Ajustes → Abrir carpeta), apartados `amazon`, `monitor` y `discover`. Para no recibir nada del radar en Telegram: `notify_telegram: false`.
 
-- **De dónde salen:** los chollos que están subiendo en **mydealz** (Alemania), **hotukdeals** (Reino Unido) y **Chollometro**, por RSS, cada 20-30 minutos. Solo los de Amazon y de tus categorías (tecnología, hogar y limpieza, coche).
-- **Cómo llega a Amazon.es:** el enlace del chollo lleva el ASIN; con él se crea el candidato con `amazon.es/dp/ASIN`. No se pide nada a Amazon hasta que lo vigilas. Los vistos en otra Amazon salen como «sin comprobar en amazon.es».
-- **Vista en tabla:** foto, título, de qué Amazon viene, dónde se descubrió, temperatura, qué hay en Chollometro y precio. A la izquierda, filtros por bloques como en una tienda (tipo, método, web, tienda y estado en Chollometro, con el número de cada uno) y arriba, ordenar por precio, grados, velocidad, cercanía al objetivo o lo más reciente.
-- **🔔 Aviso a:** el precio objetivo. Si lo vigilas, te aviso cuando en amazon.es baje a ese precio o menos. Sale del chollo más barato que tuvo en Chollometro; si no tuvo ninguno, del precio del chollo de fuera pasado a euros.
-- **Métodos de descubrimiento:** 🌍 *Caliente fuera* (sale en mydealz o hotukdeals), 🇪🇸 *Ya fue chollo en España* (está o estuvo en Chollometro), ⚡ *Sube rápido* (gana 300° o más por hora desde que se publicó), 🚀 *Despega* (pillado en la lista de nuevos subiendo deprisa, antes de llegar a «hot»), 💸 *Gran descuento* (40 % o más por debajo del precio de referencia de la web), 📉 *Mínimo histórico* (el título dice Bestpreis, lowest price, mínimo histórico…), 🌐 *En varios países* (chollo en dos webs o más), 🔎 *Lo buscaste* y 🔔 *Alerta*. Los umbrales se cambian en `radar.yaml`, `methods`.
-- **🔔 Alertas:** en Buscar, «Guardar como alerta» hace que el radar repita esa búsqueda cada 6 horas y traiga al radar los chollos de Amazon nuevos (de los últimos 3 días y sin caducar), con aviso en el escritorio y en Telegram. Se pausan o borran desde la misma pantalla.
-- **Buscador (Productos → 🔎 Buscar):** escribe lo que buscas («aspirador portátil», «Dyson V15») y lo busca a la vez en Chollometro, mydealz y hotukdeals, chollos activos y pasados. Para Alemania y Reino Unido traduce la búsqueda al alemán y al inglés con el **traductor de macOS, sin conexión** (🍎; necesita macOS 26 y los idiomas descargados en Ajustes del Sistema → General → Idioma y región → Idiomas de traducción). Si no está, usa un diccionario de palabras de producto (📖; amplíalo en `radar.yaml` → `search.dictionary`). Puedes corregir el texto antes de repetir, y se quitan los resultados que no tienen que ver con lo buscado. Los de Amazon se añaden al radar con un clic.
-- **Vista previa:** los enlaces ↗ (el chollo, Chollometro, la Amazon de la oferta y amazon.es) se abren en una ventanita encima del panel, con «Abrir en el navegador» y «Cerrar» (o Esc). Cada candidato enlaza a la Amazon del país del chollo y a amazon.es, para comparar precios a ojo.
-- **Comprobación en Chollometro:** cada candidato se busca por su título en Chollometro (una vez cada 2 días, hasta 10 por hora). Se guardan los chollos parecidos con su precio, grados, fecha y si caducaron. Estado: *Sin chollo*, *Chollos pasados* (con el mínimo) o *Activo ahora* (hay uno vigente: no es momento de publicarlo).
-- **Precio objetivo:** el más bajo al que fue chollo en Chollometro; si no hay, el de mydealz/hotukdeals pasado a euros (orientativo). El que pongas tú nunca se cambia.
-- **Botones:** *Vigilar* (pasa a Vigilando y avisa al llegar al objetivo o a su mínimo), *Ahora no* (sale de la lista, pero vuelve si aparece en otro chollo) y *Nunca* (no vuelve aunque salga en más chollos). Los dos últimos se pueden deshacer en Descartados. Con **↻ Actualizar radar** no esperas a la siguiente vuelta.
-- **Ajustes:** categorías, palabras clave, umbrales de grados y frecuencias en `radar.yaml` (Ajustes → Abrir carpeta).
-- **Si una web bloquea** (demasiadas peticiones o un reto anti-bot), esa fuente se pausa sola hasta el día siguiente y te avisa. Nunca intenta saltarse el bloqueo.
+### Cómo lee las webs
+
+- amazon.es se lee con el navegador del bot, en segundo plano y con pausas. Chollometro, por RSS y con su buscador.
+- **Si una web bloquea** (captcha, demasiadas peticiones o un reto anti-bot), esa fuente se pausa sola hasta el día siguiente y te avisa. Nunca intenta saltarse el bloqueo.
+- WebWatch nunca publica nada en Chollometro.
+- **Vista previa:** los enlaces ↗ se abren en una ventanita encima del panel, con «Abrir en el navegador» y «Cerrar» (o Esc).
 
 ## Amazon y AliExpress
 

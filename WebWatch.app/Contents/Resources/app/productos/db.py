@@ -217,6 +217,50 @@ MIGRATIONS = [
         at TEXT NOT NULL
     );
     """,
+    # 8 · 🎯 monitorizar: tus intereses y lo que se encuentra de cada uno (se crean con tus búsquedas y alertas)
+    """
+    CREATE TABLE interests (
+        id INTEGER PRIMARY KEY,
+        query TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        exclude TEXT,                                -- palabras que descartan un resultado
+        min_price REAL,                              -- si no, el 40 % del precio típico de los primeros resultados
+        max_price REAL,
+        band_min REAL,                               -- mínimo automático calculado en la última búsqueda
+        enabled INTEGER NOT NULL DEFAULT 1,
+        origin TEXT NOT NULL DEFAULT 'manual',       -- busqueda | alerta | manual
+        created_at TEXT NOT NULL,
+        last_run_at TEXT,
+        last_found INTEGER NOT NULL DEFAULT 0,
+        runs INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT
+    );
+    CREATE TABLE interest_hits (
+        interest_id INTEGER NOT NULL REFERENCES interests(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,                          -- amazon | chollometro
+        ref TEXT NOT NULL,                           -- ASIN o id del chollo
+        title TEXT NOT NULL DEFAULT '',
+        url TEXT,
+        image_url TEXT,
+        price REAL,
+        basis_price REAL,
+        rating REAL,
+        reviews INTEGER,
+        expired INTEGER NOT NULL DEFAULT 0,
+        temperature REAL,
+        first_seen TEXT NOT NULL,
+        last_seen TEXT NOT NULL,
+        min_seen REAL,
+        min_before REAL,                             -- mínimo antes de la última lectura (para ver bajadas)
+        hidden INTEGER NOT NULL DEFAULT 0,           -- 1: no encaja con excluir/precios · 2: «No es esto»
+        notified_price REAL,
+        PRIMARY KEY (interest_id, kind, ref)
+    );
+    INSERT OR IGNORE INTO interests (query, origin, created_at)
+        SELECT query, 'alerta', created_at FROM alerts WHERE enabled = 1;
+    INSERT OR IGNORE INTO interests (query, origin, created_at)
+        SELECT TRIM(query), 'busqueda', MIN(at) FROM search_log
+        WHERE at >= datetime('now', 'localtime', '-60 days') AND LENGTH(TRIM(query)) >= 3 GROUP BY LOWER(TRIM(query));
+    """,
 ]
 
 

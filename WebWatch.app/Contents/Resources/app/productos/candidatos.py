@@ -7,7 +7,6 @@ import json
 from urllib.parse import urlparse
 
 from nucleo.base import now
-from productos import publicar
 from productos.db import session
 
 ACTIONS = {"vigilar": "vigilando", "descartar": "descartado", "no_vigilar": "no_vigilar", "recuperar": "candidato"}
@@ -23,6 +22,14 @@ def _shop(url):
 
 LOWEST = ["bestpreis", "tiefstpreis", "bestprice", "best price", "lowest price", "all time low", "all-time low",
           "historic low", "minimo historico", "precio minimo", "precio mas bajo", "nuevo minimo"]
+
+
+def _age_hours(posted_at):
+    from datetime import datetime
+    try:
+        return round((datetime.now() - datetime.strptime(posted_at[:19], "%Y-%m-%d %H:%M:%S")).total_seconds() / 3600, 1)
+    except (TypeError, ValueError):
+        return None
 
 
 def _fold(text):
@@ -59,7 +66,8 @@ def methods_of(sources, es_status, fast, title="", m=None):
     return out
 
 
-def listing(statuses=("candidato",), limit=150, fast=60, meth=None):
+def listing(statuses=("candidato",), limit=150, fast=60, meth=None, sources=None):
+    """sources: webs activas; los productos vistos solo en webs apagadas (p. ej. mydealz) no salen."""
     marks = ",".join("?" * len(statuses))
     with session() as con:
         prods = con.execute(f"SELECT * FROM products WHERE status IN ({marks}) ORDER BY updated_at DESC LIMIT 500",
@@ -97,6 +105,10 @@ def listing(statuses=("candidato",), limit=150, fast=60, meth=None):
     out = []
     for p in prods:
         srcs = sorted(by.get(p["id"], []), key=lambda x: -(x["temp"] or 0))
+        if sources is not None and srcs:
+            srcs = [s for s in srcs if s["source"] in sources]
+            if not srcs:
+                continue
         names = {s["source"] for s in srcs}
         best = min((s for s in srcs if s["price_eur"] is not None), key=lambda s: s["price_eur"], default=None)
         matches = es.get(p["id"], [])
@@ -121,14 +133,9 @@ def listing(statuses=("candidato",), limit=150, fast=60, meth=None):
             "discount": max([s["discount"] or 0 for s in srcs] or [0]) or None,
             # Caliente fuera y, buscado en Chollometro, sin chollo activo: aquí vamos por delante (comprobado)
             "ahead_of_es": bool(names & FOREIGN) and checked and p["es_status"] != "activo",
-            "lane": publicar.lane_of(names, checked, p["es_status"] if checked else None),
-            "notified_at": p["notified_at"],
         })
-        c = out[-1]
-        posted = [s["posted_at"] for s in srcs if s["posted_at"] and s["source"] in FOREIGN] or \
-                 [s["posted_at"] for s in srcs if s["posted_at"]]
-        c["age_h"] = publicar.age_hours(min(posted)) if posted else None
-        c["priority"] = publicar.priority(c["speed"], c["age_h"])
+        posted = [s["posted_at"] for s in srcs if s["posted_at"]]
+        out[-1]["age_h"] = _age_hours(min(posted)) if posted else None
     for c in out:
         for s in c["sources"]:
             s.pop("titles", None)  # solo para calcular los métodos

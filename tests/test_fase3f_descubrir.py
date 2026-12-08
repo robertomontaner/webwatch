@@ -1,4 +1,4 @@
-"""Fase 3f: ✨ Descubrir en amazon.es (ofertas, más vendidos, historial propio, gustos y avisos)."""
+"""Fase 3f: ✨ Descubrir en amazon.es (ofertas, más vendidos, historial propio y avisos de errores de precio)."""
 import json
 from datetime import datetime, timedelta
 
@@ -11,13 +11,13 @@ AMAZON = {
     "enabled": True, "ofertas_every_minutes": 60, "listas_every_hours": 3, "pause_seconds": [0, 0],
     "departments": {"tecnologia": [599371031]}, "lists": {"tecnologia": ["electronics"]},
     "list_kinds": ["mas_vendidos"], "es_check_per_run": 3,
-    "signals": {"discount": 0.3, "error_discount_trusted": 0.5, "error_discount": 0.7, "error_vs_median": 0.5,
-                "drop_vs_min": 0.05, "rise_positions": 5, "enter_top": 20, "min_interest": 3, "min_rating": 3.8,
-                "min_reviews": 20},
+    "signals": {"drop_trusted": 0.25, "error_discount_trusted": 0.5, "error_discount": 0.7, "error_vs_median": 0.5,
+                "drop_vs_min": 0.05, "rise_positions": 5, "enter_top": 20, "min_rating": 4.0, "min_reviews": 50},
     "notify": {"enabled": True, "max_per_run": 5, "again_drop": 0.1},
 }
 OFERTAS = (FIX / "amazon_ofertas.html").read_text()
 LISTA = (FIX / "amazon_mas_vendidos.html").read_text()
+BUSQUEDA = (FIX / "amazon_busqueda_switch.html").read_text()
 
 
 def ago(hours):
@@ -57,19 +57,19 @@ def _deal(asin="B000000001", price=40.0, basis=100.0, label="Mediano", badge=Non
 
 def _one(con, asin="B000000001"):
     from productos import amazon_es
-    items, _ = amazon_es.listing(con, AMAZON)
-    return next(x for x in items if x["asin"] == asin)
+    return next(x for x in amazon_es.listing(con, AMAZON) if x["asin"] == asin)
 
 
-def test_senales_de_descuento_error_y_flash(con):
+def test_senales_error_y_bajada_solo_con_referencia_fiable(con):
     from productos import amazon_es
     amazon_es.store_deals(con, [_deal(price=45, label="Mediano", badge="Oferta flash")], "tecnologia")
     it = _one(con)
-    assert {"error", "descuento", "flash"} <= set(it["signals"]) and it["discount"] == 0.55
-    # sobre el «recomendado» del fabricante hace falta más descuento para hablar de error
+    assert {"error", "flash"} <= set(it["signals"]) and it["discount"] == 0.55
+    amazon_es.store_deals(con, [_deal(price=70, label="Mediano")], "tecnologia")
+    assert _one(con)["signals"] == ["bajada"]  # −30 % sobre su precio mediano: bajada de verdad
+    # sobre el «recomendado» del fabricante (inflado) un −55 % no es nada
     amazon_es.store_deals(con, [_deal(price=45, label="Recomendado")], "tecnologia")
-    it = _one(con)
-    assert "error" not in it["signals"] and "descuento" in it["signals"] and "flash" not in it["signals"]
+    assert _one(con)["signals"] == []
 
 
 def test_bajada_y_error_con_el_historial_propio(con):
@@ -97,39 +97,30 @@ def test_sube_en_mas_vendidos_entre_lecturas(con):
     assert _one(con, "B000000003")["rank_move"] == "entra"
 
 
-def test_te_puede_gustar_aprende_de_busquedas_y_descartes(con):
-    from productos import amazon_es, gustos
-    amazon_es.store_deals(con, [_deal(price=95, basis=100, title="Rowenta aspiradora sin cable X-Force"),
-                                _deal(asin="B000000009", price=95, basis=100, title="Funda móvil")], "tecnologia")
-    assert "gusta" not in _one(con)["signals"]
-    gustos.log_search(con, "aspiradora sin cable")
-    it = _one(con)
-    assert "gusta" in it["signals"] and it["matched"][0] == "aspiradora"
-    assert "gusta" not in _one(con, "B000000009")["signals"]
-    assert gustos.profile(con)["top"][0] == "aspiradora"
-    amazon_es.act(con, "B000000001", "descartar")
-    assert gustos.profile(con)["terms"]["rowenta"] < 0  # «No me interesa» resta
-
-
-def test_avisos_solo_comprobados_con_opiniones_y_una_vez(con):
+def test_secciones_de_descubrir_sin_genericos(con):
     from productos import amazon_es
-    amazon_es.store_deals(con, [_deal(price=40), _deal(asin="B000000004", price=40, reviews=3)], "tecnologia")
-    items, _ = amazon_es.listing(con, AMAZON)
+    amazon_es.store_deals(con, [_deal(price=45), _deal(asin="B000000004", price=45, reviews=3),
+                                _deal(asin="B000000005", price=90)], "tecnologia")
+    sec = amazon_es.sections(amazon_es.listing(con, AMAZON), AMAZON)
+    assert [x["asin"] for x in sec["bajadas"]] == ["B000000001"]  # sin opiniones o sin bajada: fuera
+    assert sec["tendencias"] == []
+
+
+def test_avisos_solo_errores_comprobados_y_una_vez(con):
+    from productos import amazon_es
+    amazon_es.store_deals(con, [_deal(price=40), _deal(asin="B000000004", price=40, reviews=3),
+                                _deal(asin="B000000006", price=70)], "tecnologia")
+    items = amazon_es.listing(con, AMAZON)
     assert amazon_es.to_notify(items, AMAZON) == []  # sin buscar aún en Chollometro
     con.execute("UPDATE amz_items SET es_status = 'sin_chollo'")
-    items, _ = amazon_es.listing(con, AMAZON)
     sent = []
-    assert amazon_es.notify_new(con, items, AMAZON, sent.append) == 1  # el de 3 opiniones, no
+    assert amazon_es.notify_new(con, amazon_es.listing(con, AMAZON), AMAZON, sent.append) == 1  # ni el de 3 opiniones ni la bajada normal
     assert "💥 Posible error de precio" in sent[0] and "https://www.amazon.es/dp/B000000001" in sent[0]
-    assert "🥇 Libre en Chollometro" in sent[0]
-    items, _ = amazon_es.listing(con, AMAZON)
-    assert amazon_es.notify_new(con, items, AMAZON, sent.append) == 0  # una vez
+    assert amazon_es.notify_new(con, amazon_es.listing(con, AMAZON), AMAZON, sent.append) == 0  # una vez
     amazon_es.store_deals(con, [_deal(price=30)], "tecnologia")  # baja otro 25 %: se vuelve a avisar
-    items, _ = amazon_es.listing(con, AMAZON)
-    assert amazon_es.notify_new(con, items, AMAZON, sent.append) == 1
+    assert amazon_es.notify_new(con, amazon_es.listing(con, AMAZON), AMAZON, sent.append) == 1
     con.execute("UPDATE amz_items SET es_status = 'activo', notified_price = NULL")
-    items, _ = amazon_es.listing(con, AMAZON)
-    assert amazon_es.to_notify(items, AMAZON) == []  # ya publicado: no
+    assert amazon_es.to_notify(amazon_es.listing(con, AMAZON), AMAZON) == []  # ya publicado: no
 
 
 class FakeAmazon:
@@ -143,6 +134,8 @@ class FakeAmazon:
         FakeAmazon.pages.append(url)
         if FakeAmazon.captcha:
             return "<form action='/errors/validateCaptcha'>Introduce los caracteres que ves</form>"
+        if "/s?k=" in url:
+            return BUSQUEDA
         return OFERTAS if "/deals" in url else LISTA
 
     def close(self):
@@ -174,10 +167,10 @@ def test_radar_lee_amazon_y_comprueba_en_chollometro(radar, data, ww):
     assert res["amazon:ofertas"] == {"ofertas:599371031": 30}
     assert res["amazon:listas"] == {"mas_vendidos:electronics": 12}
     assert len(FakeAmazon.pages) == 2 and "discounts-widget" in FakeAmazon.pages[0]
-    assert res["discover_check"]["checked"] == 3
-    assert sum("chollometro.com/search" in u for u in FakePolite.calls) == 3
+    checked = res["discover_check"]["checked"]  # solo las bajadas se buscan en Chollometro
+    assert 0 < checked <= 3 and sum("chollometro.com/search" in u for u in FakePolite.calls) == checked
     view = ww.build_view()["radar"]["discover"]
-    assert len(view["items"]) == 40 and view["items"][0]["nota"] >= view["items"][-1]["nota"]
+    assert set(view) >= {"bajadas", "tendencias", "chollometro", "done"}
 
 
 def test_captcha_de_amazon_pausa_y_no_insiste(radar, data):

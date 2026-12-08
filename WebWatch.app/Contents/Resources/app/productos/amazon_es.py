@@ -18,16 +18,12 @@ from urllib.parse import quote
 from bs4 import BeautifulSoup
 
 from nucleo.base import now
-from productos import gustos
 
 BASE = "https://www.amazon.es"
 FMT = "%Y-%m-%d %H:%M:%S"
 TRUSTED = ("mediano", "más bajo", "mas bajo")  # referencias de precio real (no el «recomendado» del fabricante)
 LISTS = {"mas_vendidos": "bestsellers", "novedades": "new-releases"}
-SIGNALS = {
-    "error": "💥 Error de precio", "bajada": "📉 Bajada", "descuento": "💸 Descuento", "flash": "⚡ Flash",
-    "sube": "📈 Sube en ventas", "novedad": "🆕 Novedad", "gusta": "❤️ Te puede gustar",
-}
+SIGNALS = {"error": "💥 Error de precio", "bajada": "📉 Bajada", "flash": "⚡ Flash", "sube": "📈 Sube en ventas"}
 
 
 # ---------------------------------------------------------------- lectura de páginas
@@ -227,8 +223,8 @@ def signals_of(it, hist, reads, sig, t_now=None):
         lim = float(sig.get("error_discount_trusted", 0.5)) if trusted else float(sig.get("error_discount", 0.7))
         if disc >= lim:
             out.append("error")
-        if disc >= float(sig.get("discount", 0.3)):
-            out.append("descuento")
+        elif trusted and disc >= float(sig.get("drop_trusted", 0.25)):
+            out.append("bajada")  # frente a su precio mediano o el más bajo: bajada de verdad (el «recomendado», no)
     if deal and re.search(r"flash|limitada", it["badge"] or "", re.I):
         out.append("flash")
     # historial propio: el precio de ahora frente a lo visto antes (sin contar las últimas 2 horas)
@@ -237,7 +233,7 @@ def signals_of(it, hist, reads, sig, t_now=None):
     if price and before:
         low, med = min(before), statistics.median(before)
         info.update(min_before=low, median=med, seen=len(before))
-        if price <= low * (1 - float(sig.get("drop_vs_min", 0.05))):
+        if price <= low * (1 - float(sig.get("drop_vs_min", 0.05))) and "bajada" not in out:
             out.append("bajada")
         if len(before) >= 3 and price <= med * (1 - float(sig.get("error_vs_median", 0.5))) and "error" not in out:
             out.append("error")
@@ -249,21 +245,17 @@ def signals_of(it, hist, reads, sig, t_now=None):
             elif it["rank_prev"] and it["rank_prev"] - it["rank"] >= int(sig.get("rise_positions", 5)):
                 out.append("sube")
                 info["rank_move"] = it["rank_prev"] - it["rank"]
-    if it["is_new_release"]:
-        out.append("novedad")
     return out, info
 
 
-def nota(sigs, info, interest, it, sig):
+def nota(sigs, info, it, sig):
     """0-100: cuánto merece la pena mirarlo."""
     n = 0.0
-    n += min(info.get("discount") or 0, 0.7) / 0.7 * 35
-    n += 30 if "error" in sigs else 0
-    n += 15 if "bajada" in sigs else 0
-    n += 8 if "flash" in sigs else 0
-    n += 15 if "sube" in sigs else 0
-    n += 4 if "novedad" in sigs else 0
-    n += min(max(interest, 0), 9) / 9 * 30
+    n += min(info.get("discount") or 0, 0.7) / 0.7 * (35 if info.get("basis_trusted") else 15)
+    n += 35 if "error" in sigs else 0
+    n += 20 if "bajada" in sigs else 0
+    n += 5 if "flash" in sigs else 0
+    n += 20 if "sube" in sigs else 0
     if it["rating"] is not None and it["rating"] < float(sig.get("min_rating", 3.8)):
         n -= 15
     if it["reviews"] is not None and it["reviews"] < int(sig.get("min_reviews", 20)):
@@ -280,32 +272,37 @@ def listing(con, acfg, statuses=("nuevo",), limit=400, days=3):
                        "ORDER BY last_seen DESC LIMIT 800", (*statuses, f"-{days} days")).fetchall()
     reads = {r["key"]: r["reads"] for r in con.execute("SELECT key, reads FROM amz_lists")}
     hist = _history(con, [r["asin"] for r in rows])
-    prof = gustos.profile(con)
-    min_like = float(sig.get("min_interest", 3))
     out = []
     for r in rows:
         it = dict(r)
         sigs, info = signals_of(it, hist[it["asin"]], reads.get(it["list_key"], 0), sig)
-        pts, hit = gustos.match(it["title"], prof)
-        if pts >= min_like:
-            sigs.append("gusta")
-        it.update(signals=sigs, interest=pts, matched=hit, nota=nota(sigs, info, pts, it, sig),
-                  url=f"{BASE}/dp/{it['asin']}", **info)
+        it.update(signals=sigs, nota=nota(sigs, info, it, sig), url=f"{BASE}/dp/{it['asin']}", **info)
         it["history"] = [p for _, p in hist[it["asin"]][-30:]]
         out.append(it)
     out.sort(key=lambda x: -x["nota"])  # estable: a igual nota, lo visto más recientemente
-    return out[:limit], prof["top"]
+    return out[:limit]
+
+
+def solid(it, sig, reviews=None):
+    """Vendedor con opiniones y buena nota: fuera el producto genérico sin historia."""
+    if it["rating"] is not None and it["rating"] < float(sig.get("min_rating", 4.0)):
+        return False
+    return (it["reviews"] or 0) >= int(reviews if reviews is not None else sig.get("min_reviews", 50))
+
+
+def sections(items, acfg, n=20):
+    """✨ Descubrir: bajadas de verdad y tendencias (lo de Chollometro lo añade quien llama)."""
+    sig = acfg.get("signals") or {}
+    baj = [x for x in items if {"error", "bajada"} & set(x["signals"]) and solid(x, sig)]
+    sube = [x for x in items if "sube" in x["signals"] and solid(x, sig, 20)]
+    sube.sort(key=lambda x: (x.get("rank_move") != "entra", -(x["rank_move"] if isinstance(x.get("rank_move"), int) else 99)))
+    return {"bajadas": baj[:n], "tendencias": sube[:n]}
 
 
 # ---------------------------------------------------------------- avisos
 def hot(it, sig):
-    """¿Merece aviso? Error de precio, o algo que te gusta que baja. Nunca de vendedores sin opiniones."""
-    s = set(it["signals"])
-    if not ("error" in s or ("gusta" in s and s & {"bajada", "descuento", "flash"})):
-        return False
-    if it["rating"] is not None and it["rating"] < float(sig.get("min_rating", 3.8)):
-        return False
-    return (it["reviews"] or 0) >= int(sig.get("min_reviews", 20))
+    """¿Merece aviso? Solo errores de precio claros, y nunca de vendedores sin opiniones."""
+    return "error" in it["signals"] and solid(it, sig)
 
 
 def to_notify(items, acfg, need_check=True):
@@ -330,8 +327,7 @@ def to_notify(items, acfg, need_check=True):
 
 def message(it):
     s = it["signals"]
-    head = "💥 Posible error de precio" if "error" in s else "❤️ Te puede gustar"
-    lines = [f"{head} en amazon.es: {it['title'][:110]}"]
+    lines = [f"💥 Posible error de precio en amazon.es: {it['title'][:110]}"]
     price = f"{it['price']:.2f} €".replace(".", ",")
     if it.get("discount"):
         lines.append(f"{price} (−{it['discount'] * 100:.0f} % sobre {it['basis_price']:.2f} € {it['basis_label'] or ''})".replace(".", ",", 1))
@@ -339,9 +335,7 @@ def message(it):
         lines.append(f"{price} · antes lo vi a {it['min_before']:.2f} € como mínimo".replace(".", ","))
     else:
         lines.append(price)
-    tags = [SIGNALS[x] for x in s if x in SIGNALS and x not in ("error", "gusta")]
-    if it.get("matched"):
-        tags.append("te interesa: " + ", ".join(it["matched"]))
+    tags = [SIGNALS[x] for x in s if x in SIGNALS and x != "error"]
     if tags:
         lines.append(" · ".join(tags))
     lines.append({"activo": "⚠️ Ya hay un chollo activo en Chollometro", "pasado": "Chollometro: solo chollos pasados",

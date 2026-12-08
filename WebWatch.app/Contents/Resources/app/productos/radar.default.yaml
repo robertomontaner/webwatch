@@ -3,6 +3,10 @@
 # WebWatch copia este archivo a tu carpeta de datos como radar.yaml la primera vez. Edita esa copia
 # (Ajustes → Abrir carpeta): lo que no pongas allí se toma de aquí. Los cambios valen en la siguiente vuelta.
 
+# Avisos del radar por Telegram: bajadas en tus intereses (🎯) y errores de precio claros (💥). Con false, solo
+# en el escritorio. Las páginas que vigilas avisan por Telegram como siempre.
+notify_telegram: true
+
 # Tus categorías. «keywords» sirve para clasificar un chollo cuya categoría de Pepper no está en category_map
 # (se busca en el título, sin distinguir mayúsculas).
 categories:
@@ -26,6 +30,7 @@ pepper:
   pause_seconds: [2, 5]
   sites:
     mydealz:
+      enabled: false             # apagado: chollos de Alemania (envío caro a España)
       new_page: /alles          # lista de nuevos («🚀 Despega»)
       deal_path: /deals/
       base: https://www.mydealz.de
@@ -41,6 +46,7 @@ pepper:
         Lebensmittel & Haushalt: hogar_limpieza
         Auto & Motorrad: coche
     hotukdeals:
+      enabled: false             # apagado: chollos de Reino Unido (envío caro a España)
       new_page: /new          # lista de nuevos («🚀 Despega»)
       deal_path: /deals/
       base: https://www.hotukdeals.com
@@ -86,12 +92,6 @@ es_check:
   target_min_score: 0.8     # parecido mínimo para usar su precio como objetivo
   active_days: 30           # un chollo no caducado de hace menos de esto cuenta como «activo»
 
-# Buscador (Productos → Buscar): para mydealz y hotukdeals la búsqueda se traduce con un diccionario de palabras
-# de producto. Añade aquí las tuyas: palabra en español: [alemán, inglés]
-search:
-  dictionary: {}
-    # patinete: [e-scooter, e-scooter]
-
 # Cómo se descubrió cada candidato (filtro «Método» del panel)
 methods:
   fast_degrees_per_hour: 300  # «Sube rápido»: grados por hora desde que se publicó (la mitad va a 150-200)
@@ -101,54 +101,51 @@ methods:
   lowest_words: [bestpreis, tiefstpreis, bestprice, best price, lowest price, all time low, all-time low,
                  historic low, minimo historico, precio minimo, precio mas bajo, nuevo minimo]
 
-# Para publicar: lo caliente fuera que aún no tiene chollo activo en Chollometro
-publish:
-  check_per_run: 10           # candidatos nuevos de fuera que se buscan en Chollometro en cada vuelta, al momento
-  notify: true                # aviso (escritorio y Telegram) de cada nuevo «para publicar», una vez
-  min_speed: 300              # se avisa si sube a este ritmo (°/h) o ya pasó su min_temperature, o si «Despega»
-  max_age_hours: 6            # solo chollos de fuera publicados hace menos de esto (si no, ya no eres el primero)
-  max_per_run: 5              # avisos como mucho por vuelta
-
-# Descubrir en amazon.es (pestaña ✨ Descubrir): ofertas, más vendidos y novedades de tus categorías, leídos con el
-# navegador del bot. Pocas páginas por hora; si Amazon pide captcha se pausa hasta mañana (nunca se lo salta).
+# ✨ Descubrir en amazon.es: ofertas y Más vendidos de tus categorías, leídos con el navegador del bot. Pocas páginas por hora; si Amazon pide captcha se pausa hasta mañana (nunca se lo salta).
 amazon:
   enabled: true
   ofertas_every_minutes: 60    # Ofertas por departamento
-  listas_every_hours: 3        # Más vendidos y Novedades
+  listas_every_hours: 3        # Más vendidos (para ver lo que sube en ventas)
   pause_seconds: [5, 10]       # entre página y página
   # Departamentos de amazon.es/deals por categoría (ids del filtro «Departamento»)
   departments:
     tecnologia: [599371031, 667050031]   # Electrónica, Informática
     hogar_limpieza: [599392031]          # Hogar y cocina
     coche: [1951052031]                  # Coche y moto
-  # Listas de amazon.es/gp/bestsellers/… y /gp/new-releases/…
+  # Listas de amazon.es/gp/bestsellers/…
   lists:
     tecnologia: [electronics, computers]
     hogar_limpieza: [kitchen]
     coche: [automotive]
-  list_kinds: [mas_vendidos, novedades]
-  es_check_per_run: 6          # los mejores sin comprobar se buscan en Chollometro en cada vuelta
+  list_kinds: [mas_vendidos]
+  es_check_per_run: 6          # las bajadas sin comprobar se buscan en Chollometro en cada vuelta
   signals:
-    discount: 0.3              # «💸 Descuento»: 30 % o más sobre el precio de referencia de la oferta
+    drop_trusted: 0.25         # «📉 Bajada»: 25 % o más bajo su precio mediano o el más bajo (el «recomendado» no vale)
     error_discount_trusted: 0.5  # «💥 Error de precio» si la referencia es el precio mediano o el más bajo…
     error_discount: 0.7        # …o el recomendado (que suele estar inflado)
     error_vs_median: 0.5       # o la mitad del precio mediano que ha visto WebWatch
-    drop_vs_min: 0.05          # «📉 Bajada»: por debajo del mínimo que ha visto WebWatch
+    drop_vs_min: 0.05          # o por debajo del mínimo que ha visto WebWatch
     rise_positions: 5          # «📈 Sube en ventas»: puestos que gana en Más vendidos entre dos lecturas
     enter_top: 20              # o entra directamente entre los 20 primeros
-    min_interest: 3            # «❤️ Te puede gustar»: puntos de coincidencia con lo que buscas y vigilas
-    min_rating: 3.8
-    min_reviews: 20
+    min_rating: 4.0            # fuera los productos con peor nota…
+    min_reviews: 50            # …o sin opiniones (genéricos sin historia)
   notify:
-    enabled: true              # aviso de errores de precio y de lo que te gusta cuando baja
+    enabled: true              # aviso de errores de precio claros
     max_per_run: 5
     again_drop: 0.1            # se vuelve a avisar del mismo producto si baja otro 10 %
 
-# Alertas: búsquedas guardadas que el radar repite solo
-alerts:
-  check_minutes: 30           # cada cuánto se mira si a alguna le toca
-  max_new_per_alert: 5        # candidatos nuevos como mucho por alerta y vuelta (cada uno, una petición)
-  max_age_days: 3             # solo chollos publicados en los últimos días
+# 🎯 Monitorizar: tus intereses (lo que buscas en esa pestaña). Se buscan en amazon.es y Chollometro.
+monitor:
+  enabled: true
+  check_minutes: 30           # cada cuánto se mira si a algún interés le toca
+  every_hours: 6              # cada interés se vuelve a buscar cada 6 horas
+  max_per_run: 4              # intereses como mucho por vuelta (cada uno, una página de Amazon)
+  top_results: 20             # primeros resultados de Amazon que se miran
+  max_alerts_per_run: 5
+
+# ✨ Descubrir · Chollometro: lo que arrasa (temperatura mínima, últimas 48 horas)
+discover:
+  chollometro_min_temperature: 300
 
 # Precio objetivo de los candidatos a partir de chollos pasados
 targets:

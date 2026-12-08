@@ -43,14 +43,24 @@ def load():
     if not up.exists():
         DATA.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(DEFAULT_PATH, up)  # con comentarios, para editarla a mano
-        return default
+        return _active(default)
     try:
         user = yaml.safe_load(up.read_text(encoding="utf-8")) or {}
     except yaml.YAMLError as e:
         raise ValueError(f"radar.yaml tiene un error de formato: {e}") from e
     if not isinstance(user, dict):
         raise ValueError("radar.yaml no tiene el formato esperado")
-    return _merge(default, _upgrade(user))
+    return _active(_merge(default, _upgrade(user)))
+
+
+def _active(cfg):
+    """Quita las webs con «enabled: false» (no se leen, no se buscan y sus productos no salen)."""
+    pep = cfg.get("pepper") or {}
+    sites = pep.get("sites") or {}
+    off = [k for k, v in sites.items() if isinstance(v, dict) and v.get("enabled") is False]
+    if off:
+        cfg["pepper"] = dict(pep, sites={k: v for k, v in sites.items() if k not in off}, sites_off=off)
+    return cfg
 
 
 def category_for(site_map, categories, raw_category, title):

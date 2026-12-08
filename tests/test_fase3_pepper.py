@@ -123,7 +123,7 @@ def test_challenge_no_salta_por_nombrar_recaptcha(ww):
 # ---------------------------------------------------------------- tarea completa
 def test_radar_crea_candidatos_con_objetivo(radar, data):
     res = radar.run_due()
-    assert set(res) >= {"pepper:chollometro", "pepper:mydealz", "pepper:hotukdeals", "chollometro_check"}
+    assert set(res) >= {"pepper:chollometro", "pepper:mydealz", "pepper:hotukdeals"}
     con = db(data)
     assert con.execute("SELECT COUNT(*) FROM sightings").fetchone()[0] == 15
     prods = {r["asin"]: dict(r) for r in con.execute("SELECT * FROM products")}
@@ -199,9 +199,9 @@ def test_candidatos_listado_y_acciones(radar, data, ww):
     cands = ww.candidatos.listing()
     assert len(cands) == 3
     de = next(c for c in cands if c["asin"] == "B0C3CZX7GS")
-    assert de["ahead_of_es"] is True and de["sources"][0]["source"] == "mydealz"
+    assert de["sources"][0]["source"] == "mydealz"
     es = next(c for c in cands if c["asin"] == "B0GJDT9TWS")
-    assert es["ahead_of_es"] is False and es["url_es"] == "https://www.amazon.es/dp/B0GJDT9TWS"
+    assert es["url_es"] == "https://www.amazon.es/dp/B0GJDT9TWS"
 
     ww.Handler.route(None, "/api/product/act", {"id": es["id"], "action": "vigilar"})
     w = ww.find_watch(f"p{es['id']}")
@@ -227,11 +227,40 @@ def test_tick_lanza_el_radar(radar, data, ww, monkeypatch):
 def test_radar_yaml_del_usuario_se_mezcla(ww, data):
     from productos import ajustes
     cfg = ajustes.load()  # primera vez: copia la de fábrica
-    assert (data / "radar.yaml").exists() and cfg["pepper"]["sites"]["mydealz"]["min_temperature"] == 300
-    (data / "radar.yaml").write_text("pepper:\n  sites:\n    mydealz:\n      min_temperature: 500\n")
+    assert (data / "radar.yaml").exists() and list(cfg["pepper"]["sites"]) == ["chollometro"]
+    assert cfg["pepper"]["sites_off"] == ["mydealz", "hotukdeals"] and cfg["notify_telegram"] is True
+    (data / "radar.yaml").write_text("pepper:\n  sites:\n    mydealz:\n      enabled: true\n      min_temperature: 500\n")
     cfg = ajustes.load()
     assert cfg["pepper"]["sites"]["mydealz"]["min_temperature"] == 500
     assert cfg["pepper"]["sites"]["mydealz"]["feeds"] == ["/rss/hot"]  # lo demás, de fábrica
     (data / "radar.yaml").write_text("pepper: [roto")
     with pytest.raises(ValueError):
         ajustes.load()
+
+
+def test_webs_apagadas_no_se_leen_ni_salen(radar, data, ww, monkeypatch):
+    from productos import ajustes
+    radar.run_due(force=["pepper:mydealz", "pepper:chollometro", "pepper:hotukdeals"])
+    cfg = json.loads(json.dumps(RADAR))
+    for s in ("mydealz", "hotukdeals"):
+        cfg["pepper"]["sites"][s]["enabled"] = False
+    monkeypatch.setattr(ajustes, "load", lambda: ajustes._active(json.loads(json.dumps(cfg))))
+    assert [n for n, *_ in radar._jobs(ajustes.load()) if n.startswith("pepper:")] == ["pepper:chollometro"]
+    r = ww.build_view()["radar"]
+    assert r["foreign"] is False and [c["asin"] for c in r["candidates"]] == ["B0GJDT9TWS"]
+
+
+def test_telegram_del_radar_se_puede_apagar(radar, data, ww, monkeypatch):
+    from productos import ajustes
+    sent = []
+    monkeypatch.setattr(ww, "notify_telegram", lambda cfg, text, **kw: sent.append(text))
+    monkeypatch.setattr(ww, "notify_desktop", lambda *a, **kw: None)
+    cfg = json.loads(json.dumps(RADAR))
+    cfg["notify_telegram"] = False
+    monkeypatch.setattr(ajustes, "load", lambda: cfg)
+    radar._send_interest("🎯 x\ny")
+    assert sent == []
+    cfg["notify_telegram"] = True
+    radar._send_interest("🎯 x\ny")
+    radar._notify_pause("amazon_es", "captcha", "2026-12-10 08:00:00")  # las pausas, solo en el escritorio
+    assert len(sent) == 1
