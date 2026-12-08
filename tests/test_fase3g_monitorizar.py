@@ -79,3 +79,56 @@ def test_intereses_salen_de_las_busquedas_y_alertas_antiguas(ww, data):
     with pdb.session() as c:
         qs = sorted(r["query"] for r in c.execute("SELECT query FROM interests"))
     assert qs == ["freidora de aire", "robot aspirador"]
+
+
+def test_vigilar_resultado_de_amazon(radar, data, ww):
+    ww.Handler.route(None, "/api/monitor/search", {"q": "consola nintendo switch 2"})
+    i = ww.build_view()["radar"]["monitor"]["interests"][0]
+    ww.Handler.route(None, "/api/monitor/act", {"action": "watch", "id": i["id"], "kind": "amazon", "ref": "B0HCPTNRZJ"})
+    h = next(h for h in ww.build_view()["radar"]["monitor"]["interests"][0]["hits"] if h["ref"] == "B0HCPTNRZJ")
+    assert h["watching"]
+    c = db(data)
+    p = c.execute("SELECT status FROM products WHERE asin = 'B0HCPTNRZJ'").fetchone()
+    assert p["status"] == "vigilando"
+    assert c.execute("SELECT url FROM listings").fetchone()["url"] == "https://www.amazon.es/dp/B0HCPTNRZJ"
+
+
+def test_vigilar_chollo_de_chollometro_saca_el_asin(radar, data, ww, monkeypatch):
+    import pytest
+    ww.Handler.route(None, "/api/monitor/search", {"q": "consola nintendo switch 2"})
+    iid = ww.build_view()["radar"]["monitor"]["interests"][0]["id"]
+    c = db(data)
+    for ref, title in (("111", "Switch 2 en Amazon"), ("222", "Switch 2 en MediaMarkt")):
+        c.execute("INSERT INTO interest_hits (interest_id, kind, ref, title, url, price, first_seen, last_seen) "
+                  "VALUES (?, 'chollometro', ?, ?, 'https://www.chollometro.com/x', 399, '2026-01-01', '2026-01-01')",
+                  (iid, ref, title))
+    c.commit()
+    loc = {"111": "https://www.amazon.es/dp/B0TESTASIN?tag=x", "222": "https://www.mediamarkt.es/es/product/123.html"}
+
+    class R:
+        def __init__(self, u):
+            self.headers = {"Location": loc[u.rsplit("/", 1)[1]]}
+
+    class C:
+        def get(self, u, **k):
+            return R(u)
+    monkeypatch.setattr(radar, "_search_client", lambda cfg: C())
+    ww.Handler.route(None, "/api/monitor/act", {"action": "watch", "id": iid, "kind": "chollometro", "ref": "111"})
+    hs = {h["ref"]: h for h in ww.build_view()["radar"]["monitor"]["interests"][0]["hits"]}
+    assert hs["111"]["watching"] and hs["111"]["asin"] == "B0TESTASIN"
+    assert db(data).execute("SELECT status FROM products WHERE asin = 'B0TESTASIN'").fetchone()["status"] == "vigilando"
+    with pytest.raises(ValueError, match="no es de Amazon"):
+        ww.Handler.route(None, "/api/monitor/act", {"action": "watch", "id": iid, "kind": "chollometro", "ref": "222"})
+    c = db(data)
+    c.execute("UPDATE interest_hits SET merchant = 'Fnac' WHERE ref = '222'")
+    c.commit()
+    monkeypatch.setattr(radar, "_search_client", lambda cfg: 1 / 0)  # con la tienda guardada no hace falta preguntar
+    with pytest.raises(ValueError, match="es de Fnac"):
+        ww.Handler.route(None, "/api/monitor/act", {"action": "watch", "id": iid, "kind": "chollometro", "ref": "222"})
+
+
+def test_resultado_de_amazon_lleva_su_estado_en_chollometro(radar, data, ww):
+    ww.Handler.route(None, "/api/monitor/search", {"q": "consola nintendo switch 2"})
+    ww.Handler.route(None, "/api/discover/act", {"asin": "B0HCPTNRZJ", "action": "publicado"})
+    h = next(h for h in ww.build_view()["radar"]["monitor"]["interests"][0]["hits"] if h["ref"] == "B0HCPTNRZJ")
+    assert h["es_status"] == "activo" and h["es_manual"] == 1

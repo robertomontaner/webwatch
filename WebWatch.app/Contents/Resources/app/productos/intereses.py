@@ -29,12 +29,21 @@ def listing(con):
     by = {}
     for h in hits:
         by.setdefault(h["interest_id"], []).append(dict(h))
+    asins = {h["asin"] for h in hits if h["asin"]}
+    status = {}
+    if asins:
+        q = ",".join("?" * len(asins))
+        status = {r["asin"]: dict(r) for r in con.execute(
+            f"SELECT asin, status, es_status, es_url, es_manual FROM amz_items WHERE asin IN ({q})", list(asins))}
     out = []
     for r in rows:
         d = dict(r)
         hs = by.get(r["id"], [])
         for h in hs:
             h["drop"] = bool(h["min_before"] and h["price"] and h["price"] < h["min_before"] * 0.95)
+            a = status.get(h["asin"]) or {}
+            h["watching"] = a.get("status") == "vigilando"
+            h["es_status"], h["es_url"], h["es_manual"] = a.get("es_status"), a.get("es_url"), a.get("es_manual")
         hs.sort(key=lambda h: (not h["drop"], h["kind"] != "chollometro", h["price"] or 9e9))
         d["hits"] = hs
         d["best"] = min((h["price"] for h in hs if h["price"] and h["kind"] == "amazon"), default=None)
@@ -158,15 +167,16 @@ def _save_hit(con, iid, kind, d, t):
                       (iid, kind, d["ref"])).fetchone()
     min_before = old["min_seen"] if old else None
     con.execute("""INSERT INTO interest_hits (interest_id, kind, ref, title, url, image_url, price, basis_price, rating,
-                     reviews, expired, temperature, first_seen, last_seen, min_seen, min_before)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+                     reviews, expired, temperature, first_seen, last_seen, min_seen, min_before, asin, merchant)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
                    ON CONFLICT(interest_id, kind, ref) DO UPDATE SET title = excluded.title, url = excluded.url,
                      image_url = COALESCE(excluded.image_url, image_url), price = excluded.price,
                      basis_price = excluded.basis_price, rating = excluded.rating, reviews = excluded.reviews,
                      expired = excluded.expired, temperature = excluded.temperature, last_seen = excluded.last_seen,
-                     min_before = min_seen, min_seen = MIN(COALESCE(min_seen, excluded.price), excluded.price)""",
+                     asin = COALESCE(excluded.asin, asin), merchant = COALESCE(excluded.merchant, merchant), min_before = min_seen, min_seen = MIN(COALESCE(min_seen, excluded.price), excluded.price)""",
                 (iid, kind, d["ref"], d["title"], d["url"], d.get("image_url"), d["price"], d.get("basis_price"),
-                 d.get("rating"), d.get("reviews"), int(bool(d.get("expired"))), d.get("temperature"), t, t, d["price"]))
+                 d.get("rating"), d.get("reviews"), int(bool(d.get("expired"))), d.get("temperature"), t, t, d["price"],
+                 d.get("asin") if kind == "amazon" else None, "Amazon" if kind == "amazon" else d.get("merchant")))
     return min_before
 
 

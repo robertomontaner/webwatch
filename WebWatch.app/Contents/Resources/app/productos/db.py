@@ -260,6 +260,12 @@ MIGRATIONS = [
     INSERT OR IGNORE INTO interests (query, origin, created_at)
         SELECT TRIM(query), 'busqueda', MIN(at) FROM search_log
         WHERE at >= datetime('now', 'localtime', '-60 days') AND LENGTH(TRIM(query)) >= 3 GROUP BY LOWER(TRIM(query));
+    """,    # 9 · ASIN de los chollos de Chollometro de un interés (para poder vigilarlos en amazon.es)
+    """
+    ALTER TABLE interest_hits ADD COLUMN asin TEXT;
+    ALTER TABLE interest_hits ADD COLUMN merchant TEXT;
+    ALTER TABLE amz_items ADD COLUMN es_manual INTEGER NOT NULL DEFAULT 0;  -- «ya publicado» marcado a mano
+    UPDATE interest_hits SET asin = ref WHERE kind = 'amazon';
     """,
 ]
 

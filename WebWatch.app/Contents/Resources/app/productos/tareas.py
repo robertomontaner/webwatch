@@ -326,8 +326,39 @@ def monitor_view():
 
 
 def monitor_act(b):
+    if b.get("action") == "watch":
+        return monitor_watch(int(b.get("id") or 0), b.get("kind"), str(b.get("ref") or ""))
     with session() as con:
         return intereses.act(con, b)
+
+
+def monitor_watch(iid, kind, ref):
+    """«Vigilar» un resultado de un interés: pasa a Vigilando en amazon.es. Un chollo de Chollometro se sigue
+    hasta la tienda (una petición a Chollometro) para sacar el ASIN; si no es de Amazon, no se puede."""
+    with session() as con:
+        h = con.execute("SELECT * FROM interest_hits WHERE interest_id = ? AND kind = ? AND ref = ?", (iid, kind, ref)).fetchone()
+        if not h:
+            raise ValueError("Ese resultado ya no está")
+        h = dict(h)
+    asin = h["asin"] or (ref if kind == "amazon" else None)
+    if not asin and h["merchant"] and "amazon" not in h["merchant"].lower():
+        raise ValueError(f"Este chollo es de {h['merchant']}, no de Amazon: no lo puedo vigilar en amazon.es")
+    if not asin:
+        cfg = ajustes.load()
+        base = (((cfg.get("pepper") or {}).get("sites") or {}).get("chollometro") or {}).get("base")
+        if not base:
+            raise ValueError("Chollometro no está configurado")
+        r = _search_client(cfg).get(f"{base.rstrip('/')}/visit/threadmain/{ref}", allow_redirects=False)
+        asin = pepper.asin_from_url(pepper.shop_url_from_redirect(r.headers.get("Location")))
+        if not asin:
+            raise ValueError("Este chollo no es de Amazon: no lo puedo vigilar en amazon.es")
+    with session() as con:
+        con.execute("UPDATE interest_hits SET asin = ? WHERE interest_id = ? AND kind = ? AND ref = ?", (asin, iid, kind, ref))
+        if not con.execute("SELECT 1 FROM amz_items WHERE asin = ?", (asin,)).fetchone():
+            amazon_es._upsert(con, {"asin": asin, "title": h["title"], "image_url": h["image_url"],
+                                    "price": h["price"] if kind == "amazon" else None,
+                                    "rating": h["rating"], "reviews": h["reviews"]}, now(), None)
+    return discover_act(asin, "vigilar")
 
 
 def monitor_search(query):

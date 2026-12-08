@@ -1,4 +1,4 @@
-# 👁 WebWatch 3.7 para Mac
+# 👁 WebWatch 3.8 para Mac
 
 Vigila páginas web y te avisa cuando cambian: el estado de la obra de tu piso, ofertas en Amazon o AliExpress, stock... Funciona **sin IA**: solo aplica las reglas que tú le pones. Todo se queda en tu Mac.
 
@@ -73,11 +73,16 @@ En **Productos** hay dos funciones y tu lista de lo que vigilas:
 - **📈 Sube en ventas en amazon.es:** cada 3 horas lee **Más vendidos**; salen los productos que ganan puestos o entran en el top 20.
 - **Aviso al momento** (escritorio y Telegram): solo un 💥 *posible error de precio* (la mitad de su precio mediano, o un 70 % menos que el recomendado) con buenas opiniones y sin chollo activo en Chollometro.
 - Botones: *Vigilar* (pasa a Vigilando) y *No me interesa*.
+- **🔗 y 🤖** en cada producto: copian el enlace, o un prompt con sus datos (título, precio, referencia, opiniones) para que tu IA te dé título, precio y descripción listos para subir el chollo a Chollometro.
+- **«ya está publicado»:** si la búsqueda en Chollometro no lo encontró pero ya está, márcalo; manda sobre la comprobación automática y no te avisa de él. «deshacer» quita la marca.
+- **Filtros a la izquierda:** qué (bajadas, Chollometro, sube en ventas), tipo de producto, precio y estado en Chollometro, con el número de cada uno, y ordenar por precio o bajada.
 
 ### 🎯 Monitorizar (tus intereses)
 
 - Escribe lo que quieres seguir («consola nintendo switch 2», «aspiradora robot») y pulsa **Buscar y seguir**: lo busca al momento en amazon.es y en Chollometro y queda guardado como interés. Lo que buscabas antes también aparece aquí; quita lo que no quieras con ✕ o páusalo con ⏸.
 - **Solo lo relevante:** coge los 20 primeros resultados de amazon.es (sin patrocinados) y quita lo que cuesta mucho menos que lo normal para esa búsqueda (si buscas una consola, fuera los juegos, mandos y fundas). Con ⚙️ pones palabras a excluir y un precio mínimo o máximo. «No es esto» quita un resultado.
+- **Vigilar** en cada resultado lo pasa a Vigilando en amazon.es. Un chollo de Chollometro también, si es de Amazon (se sigue su enlace para sacar el producto); de otras tiendas (AliExpress, Fnac…) no se puede.
+- **Filtros a la izquierda:** interés, dónde (amazon.es o Chollometro), tienda, estado (ha bajado, vigilando) y precio, y ordenar por precio o bajada.
 - El radar repite cada interés **cada 6 horas** y te avisa en el escritorio y en Telegram cuando algo **baja un 5 %** de lo que costaba, cuando baja de tu precio máximo o cuando sale un chollo nuevo en Chollometro.
 - Los ajustes están en `radar.yaml` (Ajustes → Abrir carpeta), apartados `amazon`, `monitor` y `discover`. Para no recibir nada del radar en Telegram: `notify_telegram: false`.
 

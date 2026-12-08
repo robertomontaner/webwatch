@@ -362,6 +362,9 @@ def check_es(con, polite, base, es_cfg, asin, title):
     st = chollometro.status_of(matches, int(es_cfg.get("active_days", 30)))
     act = next((m["url"] for m in sorted(matches, key=lambda m: m["published_at"] or "", reverse=True)
                 if not m["expired"]), None)
+    r = con.execute("SELECT es_manual, es_status FROM amz_items WHERE asin = ?", (asin,)).fetchone()
+    if r and r["es_manual"]:
+        return r["es_status"]  # lo marcaste tú: manda sobre la búsqueda automática
     con.execute("UPDATE amz_items SET es_status = ?, es_checked_at = ?, es_url = ? WHERE asin = ?",
                 (st, now(), act if st == "activo" else None, asin))
     return st
@@ -394,6 +397,14 @@ def act(con, asin, action):
     if action == "descartar":
         con.execute("UPDATE amz_items SET status = 'descartado' WHERE asin = ?", (asin,))
         return {"ok": True, "status": "descartado"}
+    if action == "publicado":  # ya está en Chollometro aunque la búsqueda no lo encontrara
+        con.execute("UPDATE amz_items SET es_status = 'activo', es_manual = 1, es_checked_at = ?, es_url = NULL "
+                    "WHERE asin = ?", (now(), asin))
+        return {"ok": True, "es_status": "activo"}
+    if action == "no_publicado":  # deshacer: se vuelve a buscar en la próxima vuelta
+        con.execute("UPDATE amz_items SET es_status = NULL, es_manual = 0, es_checked_at = NULL, es_url = NULL "
+                    "WHERE asin = ?", (asin,))
+        return {"ok": True, "es_status": None}
     if action == "recuperar":
         con.execute("UPDATE amz_items SET status = 'nuevo' WHERE asin = ?", (asin,))
         return {"ok": True, "status": "nuevo"}

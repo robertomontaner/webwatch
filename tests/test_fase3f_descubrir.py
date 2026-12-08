@@ -199,3 +199,16 @@ def test_vigilar_desde_descubrir_y_comprobar_a_mano(radar, data, ww):
     ww.Handler.route(None, "/api/discover/act", {"asin": "B09B94956P", "action": "descartar"})
     done = {x["asin"]: x["status"] for x in ww.build_view()["radar"]["discover"]["done"]}
     assert done == {"B0C2S2J7JP": "vigilando", "B09B94956P": "descartado"}
+
+
+def test_marcar_ya_publicado_manda_sobre_la_busqueda(radar, data, ww):
+    radar.run_due(force=["amazon:ofertas"])
+    ww.Handler.route(None, "/api/discover/act", {"asin": "B09B94956P", "action": "publicado"})
+    r = ww.Handler.route(None, "/api/discover/recheck", {"asin": "B09B94956P"})  # la búsqueda no lo encuentra…
+    assert r["es_status"] == "activo"  # …pero lo marcaste tú
+    it = db(data).execute("SELECT es_status, es_manual FROM amz_items WHERE asin = 'B09B94956P'").fetchone()
+    assert it["es_status"] == "activo" and it["es_manual"] == 1
+    ww.Handler.route(None, "/api/discover/act", {"asin": "B09B94956P", "action": "no_publicado"})
+    it = db(data).execute("SELECT es_status, es_manual FROM amz_items WHERE asin = 'B09B94956P'").fetchone()
+    assert it["es_status"] is None and it["es_manual"] == 0
+    assert ww.Handler.route(None, "/api/discover/recheck", {"asin": "B09B94956P"})["es_status"] == "sin_chollo"

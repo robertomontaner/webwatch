@@ -1128,6 +1128,12 @@ class Handler(BaseHTTPRequestHandler):
                     print("Actualización fallida:", e, flush=True)
             threading.Thread(target=work, daemon=True).start()
             return {"ok": True}
+        if path == "/api/copy":  # portapapeles del Mac (la ventana de la app no siempre deja usar el del navegador)
+            text = str(b.get("text") or "")[:20000]
+            if not text:
+                raise ValueError("Nada que copiar")
+            subprocess.run(["pbcopy"], input=text.encode("utf-8"), check=True, timeout=5)
+            return {"ok": True}
         if path == "/api/open":
             what = b.get("what")
             if what == "csv":
