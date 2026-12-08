@@ -1,4 +1,4 @@
-# 👁 WebWatch 3.5 para Mac
+# 👁 WebWatch 3.6 para Mac
 
 Vigila páginas web y te avisa cuando cambian: el estado de la obra de tu piso, ofertas en Amazon o AliExpress, stock... Funciona **sin IA**: solo aplica las reglas que tú le pones. Todo se queda en tu Mac.
 
@@ -62,9 +62,30 @@ Con el Mac dormido no puede revisar.
 
 Todo está en `~/Library/Application Support/WebWatch/`. Para abrir esa carpeta: Ajustes → Abrir carpeta.
 
+## Descubrir en amazon.es (Productos → ✨ Descubrir)
+
+Para encontrar cosas antes de que nadie las publique, WebWatch mira directamente amazon.es:
+
+- **Qué lee:** cada hora, las **Ofertas** de tus departamentos (Electrónica, Informática, Hogar y cocina, Coche y moto). Cada 3 horas, **Más vendidos** y **Novedades** de esas categorías. Lo hace con el navegador del bot, en segundo plano y con pausas: unas 12 páginas cada 3 horas. Si Amazon pide un captcha, se pausa hasta el día siguiente y te avisa; nunca intenta saltárselo.
+- **Historial propio:** cada producto se apunta con su precio cada vez que se ve. Así WebWatch sabe cuándo algo está más barato que nunca, aunque Amazon no lo diga.
+- **Señales:**
+  - 💥 *Error de precio*: la mitad o menos de su precio mediano, o un 70 % menos que el recomendado.
+  - 📉 *Bajada*: por debajo del mínimo que ha visto WebWatch.
+  - 💸 *Descuento*: 30 % o más.
+  - ⚡ *Flash*: oferta flash o por tiempo limitado.
+  - 📈 *Sube en ventas*: gana puestos en Más vendidos o entra en el top 20.
+  - 🆕 *Novedad*.
+  - ❤️ *Te puede gustar*.
+- **❤️ Te puede gustar:** sale de lo que buscas en 🔎 Buscar (cada búsqueda se guarda en tu Mac), tus alertas y lo que vigilas. «No me interesa» le enseña lo contrario. Arriba ves las palabras que más pesan.
+- **Nota (0-100):** descuento, señales, lo que encaja contigo y las opiniones. Por defecto lo mejor sale arriba.
+- **Chollometro:** en cada vuelta se buscan en Chollometro los mejores aún sin comprobar (🥇 *Libre* o 🔥 *Ya publicado*). También puedes pulsar «¿Está en Chollometro?» o «¿Sigue libre?».
+- **Aviso al momento** (escritorio y Telegram): un 💥 error de precio, o algo que te gusta cuando baja. Solo si está libre en Chollometro y el vendedor tiene opiniones. Una vez por producto; vuelve a avisar si baja otro 10 %.
+- **Botones:** *Vigilar* (pasa a Vigilando en amazon.es) y *No me interesa*. Los dos se ven en «Vigilados y descartados».
+- Departamentos, listas y umbrales se cambian en `radar.yaml`, apartado `amazon`. Para apagarlo, `enabled: false`.
+
 ## Radar de chollos (Productos → 🥇 Para publicar)
 
-WebWatch busca solo productos con interés y te los deja en **Productos** para que decidas:
+WebWatch también lee las webs de chollos y te deja en **Productos** lo que puedes publicar tú:
 
 - **🥇 Para publicar:** lo que está caliente en mydealz o hotukdeals y aún no tiene chollo activo en Chollometro: lo que puedes publicar tú antes que nadie. Cada candidato nuevo de fuera se busca en Chollometro en la misma vuelta (mientras se busca pone «⏳ Comprobando…»; después, «🥇 Libre»). Por defecto se ordena por *Prioridad*: lo más reciente y lo que sube más rápido arriba.
 - **⏳ Próxima bajada:** lo que ya tiene un chollo activo en Chollometro o salió allí. No es momento de publicarlo; vigílalo y te aviso cuando en amazon.es baje de su mejor precio.

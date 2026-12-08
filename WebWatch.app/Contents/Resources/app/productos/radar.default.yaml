@@ -109,6 +109,41 @@ publish:
   max_age_hours: 6            # solo chollos de fuera publicados hace menos de esto (si no, ya no eres el primero)
   max_per_run: 5              # avisos como mucho por vuelta
 
+# Descubrir en amazon.es (pestaña ✨ Descubrir): ofertas, más vendidos y novedades de tus categorías, leídos con el
+# navegador del bot. Pocas páginas por hora; si Amazon pide captcha se pausa hasta mañana (nunca se lo salta).
+amazon:
+  enabled: true
+  ofertas_every_minutes: 60    # Ofertas por departamento
+  listas_every_hours: 3        # Más vendidos y Novedades
+  pause_seconds: [5, 10]       # entre página y página
+  # Departamentos de amazon.es/deals por categoría (ids del filtro «Departamento»)
+  departments:
+    tecnologia: [599371031, 667050031]   # Electrónica, Informática
+    hogar_limpieza: [599392031]          # Hogar y cocina
+    coche: [1951052031]                  # Coche y moto
+  # Listas de amazon.es/gp/bestsellers/… y /gp/new-releases/…
+  lists:
+    tecnologia: [electronics, computers]
+    hogar_limpieza: [kitchen]
+    coche: [automotive]
+  list_kinds: [mas_vendidos, novedades]
+  es_check_per_run: 6          # los mejores sin comprobar se buscan en Chollometro en cada vuelta
+  signals:
+    discount: 0.3              # «💸 Descuento»: 30 % o más sobre el precio de referencia de la oferta
+    error_discount_trusted: 0.5  # «💥 Error de precio» si la referencia es el precio mediano o el más bajo…
+    error_discount: 0.7        # …o el recomendado (que suele estar inflado)
+    error_vs_median: 0.5       # o la mitad del precio mediano que ha visto WebWatch
+    drop_vs_min: 0.05          # «📉 Bajada»: por debajo del mínimo que ha visto WebWatch
+    rise_positions: 5          # «📈 Sube en ventas»: puestos que gana en Más vendidos entre dos lecturas
+    enter_top: 20              # o entra directamente entre los 20 primeros
+    min_interest: 3            # «❤️ Te puede gustar»: puntos de coincidencia con lo que buscas y vigilas
+    min_rating: 3.8
+    min_reviews: 20
+  notify:
+    enabled: true              # aviso de errores de precio y de lo que te gusta cuando baja
+    max_per_run: 5
+    again_drop: 0.1            # se vuelve a avisar del mismo producto si baja otro 10 %
+
 # Alertas: búsquedas guardadas que el radar repite solo
 alerts:
   check_minutes: 30           # cada cuánto se mira si a alguna le toca

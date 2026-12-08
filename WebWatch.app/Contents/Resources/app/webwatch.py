@@ -732,9 +732,11 @@ def build_view():
                  "categories": list((rcfg.get("categories") or {}).keys()),
                  "sites": {k: (v or {}).get("base") for k, v in sites.items()},
                  "alerts": alertas.listing(),
+                 "discover": tareas.discover_view(),
                  "discarded": candidatos.listing(("descartado", "archivado", "no_vigilar"), limit=100, fast=fast, meth=meth)}
     except Exception as e:  # noqa: BLE001
-        radar = {"error": str(e), "candidates": [], "discarded": [], "health": {"sources": [], "jobs": []}}
+        radar = {"error": str(e), "candidates": [], "discarded": [], "health": {"sources": [], "jobs": []},
+                 "discover": {"items": [], "interests": [], "done": []}}
     return {"config": public_cfg(cfg), "watches": watches, "history": hist[-500:][::-1], "radar": radar,
             "unseen": sum(1 for h in alerts if h["t"] > seen),
             "alerts_today": sum(1 for h in alerts if h["t"].startswith(today)),
@@ -1019,6 +1021,10 @@ class Handler(BaseHTTPRequestHandler):
             return tareas.add_from_search(b.get("site"), b.get("item") or {})
         if path == "/api/product/act":
             return candidatos.act(int(b.get("id")), b.get("action"))
+        if path == "/api/discover/act":  # ✨ Descubrir: vigilar / no me interesa / recuperar
+            return tareas.discover_act(str(b.get("asin") or ""), b.get("action"))
+        if path == "/api/discover/recheck":  # ✨ Descubrir: ¿está ya en Chollometro?
+            return tareas.discover_recheck(str(b.get("asin") or ""))
         if path == "/api/run":
             return {"results": run_checks([b["id"]] if b.get("id") else None)}
         if path == "/api/test":

@@ -170,6 +170,53 @@ MIGRATIONS = [
     """
     ALTER TABLE products ADD COLUMN notified_at TEXT;
     """,
+    # 7 · descubrir en amazon.es (ofertas, más vendidos, novedades), historial de precios propio y búsquedas
+    """
+    CREATE TABLE amz_items (
+        asin TEXT PRIMARY KEY,
+        title TEXT NOT NULL DEFAULT '',
+        image_url TEXT,
+        category TEXT,
+        first_seen TEXT NOT NULL,
+        last_seen TEXT NOT NULL,
+        price REAL,                                  -- último precio visto en amazon.es
+        deal_seen TEXT,                              -- última vez que estaba en Ofertas
+        basis_price REAL,                            -- precio de referencia de la oferta («Mediano», «Recomendado»…)
+        basis_label TEXT,
+        badge TEXT,                                  -- «Oferta flash», «Oferta Prime limitada»…
+        rating REAL,
+        reviews INTEGER,
+        list_key TEXT,                               -- lista donde se vio por última vez (mas_vendidos:electronics…)
+        list_seen TEXT,
+        rank INTEGER,
+        rank_prev INTEGER,
+        is_new_release INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'nuevo' CHECK (status IN ('nuevo', 'vigilando', 'descartado')),
+        product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+        es_status TEXT,
+        es_checked_at TEXT,
+        es_url TEXT,
+        notified_at TEXT,
+        notified_price REAL
+    );
+    CREATE TABLE amz_prices (
+        asin TEXT NOT NULL REFERENCES amz_items(asin) ON DELETE CASCADE,
+        at TEXT NOT NULL,
+        price REAL NOT NULL,
+        source TEXT
+    );
+    CREATE INDEX amz_prices_asin ON amz_prices (asin, at);
+    CREATE TABLE amz_lists (
+        key TEXT PRIMARY KEY,
+        reads INTEGER NOT NULL DEFAULT 0,
+        last_read TEXT
+    );
+    CREATE TABLE search_log (
+        id INTEGER PRIMARY KEY,
+        query TEXT NOT NULL,
+        at TEXT NOT NULL
+    );
+    """,
 ]
 
 

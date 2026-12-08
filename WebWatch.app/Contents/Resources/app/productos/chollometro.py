@@ -110,23 +110,31 @@ def status_of(matches, active_days=30):
     return "pasado"
 
 
-def check_product(con, polite, base, product, cfg):
-    """Busca el producto en Chollometro, guarda los parecidos y actualiza es_status. Devuelve el estado."""
-    q = query_for(product["title"])
+def search_title(polite, base, title, cfg):
+    """Chollos de Chollometro que parecen el mismo producto (con su parecido). None si el título no da búsqueda."""
+    q = query_for(title)
     if not q:
         return None
     r = polite.get(f"{base.rstrip('/')}/search?q={quote_plus(q)}")
     r.raise_for_status()
-    found = parse_results(r.text)
     min_s = float(cfg.get("min_score", 0.6))
+    out = []
+    for f in parse_results(r.text):
+        sc = score(title, f["title"])
+        if sc >= min_s:
+            f["score"] = sc
+            out.append(f)
+    return out
+
+
+def check_product(con, polite, base, product, cfg):
+    """Busca el producto en Chollometro, guarda los parecidos y actualiza es_status. Devuelve el estado."""
+    matches = search_title(polite, base, product["title"], cfg)
+    if matches is None:
+        return None
     t = now()
-    matches = []
-    for f in found:
-        sc = score(product["title"], f["title"])
-        if sc < min_s:
-            continue
-        f["score"] = sc
-        matches.append(f)
+    for f in matches:
+        sc = f["score"]
         con.execute("""INSERT INTO es_matches (product_id, thread_id, title, price, temperature, published_at, expired,
                          merchant, url, image_url, score, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                        ON CONFLICT(product_id, thread_id) DO UPDATE SET temperature = excluded.temperature,

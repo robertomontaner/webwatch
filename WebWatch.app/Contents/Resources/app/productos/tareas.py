@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 
 from nucleo.base import DATA, now
 from nucleo.fetch import Blocked, Polite
-from productos import ajustes, alertas, buscar, candidatos, chollometro, fx, objetivos, pepper, publicar
+from productos import ajustes, alertas, amazon_es, buscar, candidatos, chollometro, fx, gustos, objetivos, pepper, publicar
 from productos.db import autocommit, session
 
 LOCK = DATA / ".radar.lock"
@@ -20,10 +20,14 @@ FMT = "%Y-%m-%d %H:%M:%S"
 
 def _jobs(cfg):
     """[(nombre, cada_segundos, fuente, función)]"""
+    out = []
+    ac = cfg.get("amazon") or {}
+    if ac.get("enabled", True):
+        out.append(("amazon:ofertas", float(ac.get("ofertas_every_minutes", 60)) * 60, "amazon_es", "amazon"))
+        out.append(("amazon:listas", float(ac.get("listas_every_hours", 3)) * 3600, "amazon_es", "amazon"))
     pep = cfg.get("pepper", {})
     if not pep.get("enabled", True):
-        return []
-    out = []
+        return out
     for site, sc in (pep.get("sites") or {}).items():
         if sc and sc.get("feeds"):
             out.append((f"pepper:{site}", float(sc.get("every_minutes", 30)) * 60, site, "read"))
@@ -105,6 +109,82 @@ def _publish_step(cfg, pep, polite, log):
     return out
 
 
+def _discover_step(cfg, pep, polite, log):
+    """Tras leer amazon.es: busca en Chollometro los mejores sin comprobar y avisa de errores de precio y gustos."""
+    out = {}
+    ac = cfg.get("amazon") or {}
+    base = ((pep.get("sites") or {}).get("chollometro") or {}).get("base")
+    try:
+        with autocommit() as con:
+            items, _ = amazon_es.listing(con, ac)
+            can_check = bool(base) and not _paused(con, "chollometro")
+            if can_check:
+                ec = cfg.get("es_check") or {}
+                out["discover_check"] = amazon_es.check_top(con, polite, base, ec, items, int(ac.get("es_check_per_run", 6)),
+                                                            recheck_days=float(ec.get("recheck_days", 2)),
+                                                            sig=ac.get("signals") or {})
+            # sin Chollometro (en pausa) se avisa igual, diciendo «sin comprobar»
+            out["discover_notified"] = amazon_es.notify_new(con, items, ac, _send_discover, need_check=can_check)
+    except Blocked as e:
+        with session() as con:
+            until = _health(con, "chollometro", False, error=str(e), pause=True)
+        _notify_pause("chollometro", str(e), until)
+        out["discover_check"] = f"bloqueo: {e}"
+    except Exception as e:  # noqa: BLE001
+        out["discover"] = f"error: {type(e).__name__}: {e}"[:300]
+    log(f"[{now()}] Radar · descubrir: {out}", flush=True)
+    return out
+
+
+def _send_discover(text):
+    try:
+        import webwatch as ww
+        cfg = ww.load_config()
+        if cfg.get("notify_desktop", True):
+            ww.notify_desktop("WebWatch · ✨ Descubrir", "\n".join(text.split("\n")[:2]))
+        ww.notify_telegram(cfg, text)
+    except Exception as e:  # noqa: BLE001
+        print("Radar: no pude avisar de un descubrimiento:", e, flush=True)
+
+
+def discover_view():
+    cfg = ajustes.load()
+    ac = cfg.get("amazon") or {}
+    with autocommit() as con:
+        items, top = amazon_es.listing(con, ac)
+        done, _ = amazon_es.listing(con, ac, statuses=("vigilando", "descartado"), limit=100, days=30)
+    return {"items": items, "interests": top, "done": done, "enabled": bool(ac.get("enabled", True))}
+
+
+def discover_act(asin, action):
+    with session() as con:
+        r = amazon_es.act(con, asin, action)
+    if action == "vigilar":
+        candidatos.act(r["product_id"], "vigilar")
+    return r
+
+
+def discover_recheck(asin):
+    cfg = ajustes.load()
+    base = (((cfg.get("pepper") or {}).get("sites") or {}).get("chollometro") or {}).get("base")
+    with autocommit() as con:
+        if not base or _paused(con, "chollometro"):
+            raise ValueError("Chollometro está en pausa hasta mañana (bloqueó)")
+        it = con.execute("SELECT asin, title FROM amz_items WHERE asin = ?", (asin,)).fetchone()
+        if not it:
+            raise ValueError("producto no encontrado")
+        try:
+            st = amazon_es.check_es(con, _search_client(cfg), base, cfg.get("es_check") or {}, it["asin"], it["title"])
+        except Blocked as e:
+            _health(con, "chollometro", False, error=str(e), pause=True)
+            raise ValueError("Chollometro ha bloqueado: se pausa hasta mañana") from e
+        url = con.execute("SELECT es_url FROM amz_items WHERE asin = ?", (asin,)).fetchone()["es_url"]
+    msg = {"sin_chollo": "🥇 Libre: no hay ningún chollo de esto en Chollometro",
+           "pasado": "🥇 Libre: solo hay chollos pasados (caducados)",
+           "activo": "🔥 Ya está publicado en Chollometro"}.get(st, "No se pudo comprobar")
+    return {"ok": True, "es_status": st, "message": msg, "active_url": url}
+
+
 def _send_publish(text):
     try:
         import webwatch as ww
@@ -184,7 +264,8 @@ def run_due(force=None, log=print):
         polite = Polite(pause=tuple(pep.get("pause_seconds", (2, 5))))
         table = fx.rates(cfg.get("fx_fallback"))
         budget = [int(pep.get("max_resolves_per_run", 15))]
-        read_any = False
+        read_any = amazon_read = False
+        fetcher = None
         for name, every, source, kind in due:
             started = time.time()
             ok, err = True, None
@@ -214,6 +295,20 @@ def run_due(force=None, log=print):
                             _notify_pause(src, msg, until)
                         if any(st.values()):
                             _notify_alerts(st)
+                    elif kind == "amazon":
+                        if _paused(con, source):
+                            summary[name] = "en pausa"
+                            continue
+                        if fetcher is None:
+                            from nucleo.base import has_playwright
+                            from nucleo.fetch import Fetcher
+                            if not has_playwright():
+                                raise RuntimeError("falta el navegador del bot (Playwright)")
+                            fetcher = Fetcher({})
+                        st = amazon_es.read(fetcher, con, cfg.get("amazon") or {}, name.split(":", 1)[1], log)
+                        _health(con, source, True, items=sum(st.values()))
+                        amazon_read = True
+                        summary[name] = st
                     elif kind == "refresh":
                         sites = [s for s in (pep.get("sites") or {}) if not _paused(con, s)]
                         summary[name] = {"refreshed": pepper.refresh_temperatures(con, polite, cfg, sites)} if sites else {}
@@ -236,6 +331,10 @@ def run_due(force=None, log=print):
                             "next_run_at = excluded.next_run_at, last_ok = excluded.last_ok, last_error = excluded.last_error",
                             (name, now(), _next(every), int(ok), err))
             log(f"[{now()}] Radar · {name}: {summary.get(name)} ({time.time() - started:.0f} s)", flush=True)
+        if fetcher is not None:
+            fetcher.close()
+        if amazon_read:
+            summary.update(_discover_step(cfg, pep, polite, log))
         if read_any:
             summary.update(_publish_step(cfg, pep, polite, log))
             with session() as con:  # chollometro_history: después de cada lectura de Pepper
@@ -261,6 +360,7 @@ def search(query, overrides=None, log=print):
     cfg = ajustes.load()
     sites = dict((cfg.get("pepper") or {}).get("sites") or {})
     with autocommit() as con:
+        gustos.log_search(con, query)  # para «❤️ Te puede gustar»
         paused = [s for s in sites if _paused(con, s)]
     for s in paused:
         sites.pop(s)
