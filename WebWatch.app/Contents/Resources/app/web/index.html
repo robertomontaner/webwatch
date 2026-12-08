@@ -131,7 +131,7 @@ select{padding-right:26px}
 @media (max-width:900px){.rlay{grid-template-columns:1fr}.rside{position:static!important}}
 .rside{position:sticky;top:12px;display:flex;flex-direction:column;gap:10px}
 .fb{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:9px 8px;box-shadow:var(--shadow)}
-.shr{display:flex;gap:4px;justify-content:center}.btn.ic{padding:2px 7px;min-width:0}
+.shr{display:flex;gap:4px;justify-content:center;margin-top:2px}.shr .btn{padding:2px 8px;font-size:11px}.btn.ic{padding:2px 7px;min-width:0}
 .xsort{width:100%;font-size:12px;padding:4px 6px;border-radius:7px;border:1px solid var(--line);background:var(--bg);color:var(--tx)}
 .fb h4{margin:0 0 4px 4px;font-size:11px;color:var(--mut);font-weight:600;text-transform:uppercase;letter-spacing:.05em}
 .fo{display:flex;align-items:center;gap:7px;width:100%;border:0;background:none;padding:4px 4px;border-radius:7px;font-size:12px;line-height:1.3;color:var(--tx);cursor:pointer;text-align:left}
@@ -556,10 +556,11 @@ function promptFor(o){const L=[];const m=v=>v!=null?money(v).replace(/\u00a0/g,'
   if(o.basis!=null)L.push('- Precio de referencia: '+m(o.basis)+(o.basis_label?' ('+o.basis_label+')':''));
   if(o.min_before!=null)L.push('- Mínimo visto antes (WebWatch): '+m(o.min_before));
   if(o.rating!=null)L.push('- Valoración: '+String(o.rating).replace('.',',')+' ★'+(o.reviews?' ('+o.reviews+' opiniones)':''));
+  if(o.temperature!=null)L.push('- Ya está en Chollometro con '+Math.round(o.temperature)+'° (chollo: '+o.deal+'): úsalo como referencia, no lo copies.');
   if(o.category)L.push('- Tipo: '+(CAT[o.category]||o.category));
   return L.join('\n')}
 function shareBtns(o){if(!o.url)return'';PR.set(o.url,o);
-  return `<button class="btn ghost sm ic" data-copy="${esc(o.url)}" title="Copiar enlace: ${esc(o.url)}">🔗</button><button class="btn ghost sm ic" data-prompt="${esc(o.url)}" title="Copiar un prompt para que la IA te dé título, precio y descripción para subir el chollo">🤖</button>`}
+  return `<button class="btn sm" data-copy="${esc(o.url)}" title="Copiar enlace: ${esc(o.url)}">🔗 Enlace</button><button class="btn sm" data-prompt="${esc(o.url)}" title="Copia un prompt con los datos del producto: pégalo en tu IA y te da título, precio y descripción para subir el chollo">🤖 Prompt</button>`}
 const amzUrl=a=>'https://www.amazon.es/dp/'+a;
 function amzRow(x,why){
   const stars=x.rating!=null?`★ ${String(x.rating).replace('.',',')}${x.reviews?` (${x.reviews.toLocaleString('es-ES')})`:''} · `:'';
@@ -571,7 +572,7 @@ function amzRow(x,why){
     <div class="sub">${stars}${x.category?esc(CAT[x.category]||x.category)+' · ':''}${why(x)} · <a href="#" class="amz" data-ext="${esc(x.url)}">🇪🇸 amazon.es ↗</a></div></td>
     <td class="ec">${esCell(x)}</td><td class="num pr">${price}</td><td><div class="racts">${btns}<div class="shr">${sh}</div></div></td></tr>`}
 function cholloRow(c){const s=(c.sources||[])[0]||{};
-  const btns=`<button class="btn p sm" data-cand="vigilar" data-id="${c.id}" title="Pasa a Vigilando en amazon.es">Vigilar</button><button class="btn ghost sm" data-cand="no_vigilar" data-id="${c.id}">No me interesa</button><div class="shr">${c.asin?`<button class="btn ghost sm ic" data-copy="${esc(amzUrl(c.asin))}" title="Copiar enlace de amazon.es">🔗</button>`:s.url?`<button class="btn ghost sm ic" data-copy="${esc(s.url)}" title="Copiar enlace del chollo">🔗</button>`:''}</div>`;
+  const btns=`<button class="btn p sm" data-cand="vigilar" data-id="${c.id}" title="Pasa a Vigilando en amazon.es">Vigilar</button><button class="btn ghost sm" data-cand="no_vigilar" data-id="${c.id}">No me interesa</button><div class="shr">${shareBtns({title:c.title,url:c.asin?amzUrl(c.asin):s.url,price:c.price_eur,temperature:c.max_temp,deal:s.url,category:c.category})}</div>`;
   return `<tr><td>${img(c.image_url)}</td><td class="pc"><div class="pt" title="${esc(c.title)}">${esc(c.title)}</div>
     <div class="sub">${c.category?esc(CAT[c.category]||c.category)+' · ':''}${ageTxt(c.age_h)}${s.url?` · <a href="#" data-ext="${esc(s.url)}">ver chollo ↗</a>`:''}${c.asin?` · <a href="#" class="amz" data-ext="https://www.amazon.es/dp/${esc(c.asin)}">🇪🇸 amazon.es ↗</a>`:''}</div></td>
     <td><span class="tp hot">${Math.round(c.max_temp)}°</span></td><td class="num pr">${c.price_eur!=null?`<div class="pz">${money(c.price_eur)}</div>`:'—'}</td><td><div class="racts">${btns}</div></td></tr>`}
@@ -610,7 +611,7 @@ function hitRow(i,h){const k=h.kind==='chollometro';
   return `<tr><td>${img(h.image_url)}</td><td class="pc"><div class="pt" title="${esc(h.title)}">${h.drop?'📉 ':''}${esc(h.title)}</div>
     <div class="sub">${!k&&h.es_status?`<span class="esb ${h.es_status}">${h.es_manual?'🔥 Publicado (tú)':DES[h.es_status][0]}</span> · `:''}${k?`🔥 Chollometro${h.temperature!=null?' · '+Math.round(h.temperature)+'°':''}${h.merchant?' · en <b>'+esc(h.merchant)+'</b>':''}`:`amazon.es${h.rating!=null?' · ★ '+String(h.rating).replace('.',',')+(h.reviews?' ('+h.reviews.toLocaleString('es-ES')+')':''):''}`} · <a href="#" data-ext="${esc(h.url)}">ver ↗</a></div></td>
     <td class="num pr"><div class="pz">${money(h.price)}</div>${h.drop?`<div class="off">antes ${money(h.min_before)}</div>`:h.min_seen&&h.min_seen<h.price?`<div class="sub">mín. visto ${money(h.min_seen)}</div>`:''}</td>
-    <td><div class="racts">${h.watching?'<span class="chip ok">vigilando</span>':!isAmz(h)?'':`<button class="btn p sm" data-mwatch="${i.id}" data-kind="${h.kind}" data-ref="${esc(h.ref)}" title="${k?'Busco su enlace de Amazon y':'Lo'} paso a Vigilando: te aviso cuando baje en amazon.es">Vigilar</button>`}<button class="btn ghost sm" data-mhide="${i.id}" data-kind="${h.kind}" data-ref="${esc(h.ref)}" title="Lo quito de este interés y no vuelve a salir">No es esto</button>${!k&&h.asin?pubBtn(h):''}<div class="shr">${k?`<button class="btn ghost sm ic" data-copy="${esc(h.url)}" title="Copiar enlace del chollo">🔗</button>`:shareBtns({title:h.title,url:h.url,price:h.price,basis:h.basis_price,min_before:h.min_before,rating:h.rating,reviews:h.reviews})}</div></div></td></tr>`}
+    <td><div class="racts">${h.watching?'<span class="chip ok">vigilando</span>':!isAmz(h)?'':`<button class="btn p sm" data-mwatch="${i.id}" data-kind="${h.kind}" data-ref="${esc(h.ref)}" title="${k?'Busco su enlace de Amazon y':'Lo'} paso a Vigilando: te aviso cuando baje en amazon.es">Vigilar</button>`}<button class="btn ghost sm" data-mhide="${i.id}" data-kind="${h.kind}" data-ref="${esc(h.ref)}" title="Lo quito de este interés y no vuelve a salir">No es esto</button>${!k&&h.asin?pubBtn(h):''}<div class="shr">${k?shareBtns({title:h.title,url:h.asin?amzUrl(h.asin):h.url,store:h.merchant||'[COMPROBAR] (enlace de Chollometro)',price:h.price,temperature:h.temperature,deal:h.url}):shareBtns({title:h.title,url:h.url,price:h.price,basis:h.basis_price,min_before:h.min_before,rating:h.rating,reviews:h.reviews})}</div></div></td></tr>`}
 function interestCard(i,vh,filtered){const open=MOPEN.has(i.id),all=MALL.has(i.id)||filtered,hs=all?vh:vh.slice(0,6),drops=i.hits.filter(h=>h.drop).length;
   const meta=[i.last_run_at?'buscado '+hace(i.last_run_at):'⏳ se busca en la próxima vuelta',i.best!=null?'desde '+money(i.best)+' en amazon.es':null,
     (i.min_price??i.band_min)!=null?`desde ${money(i.min_price??i.band_min)}${i.min_price==null?' (auto)':''}`:null,i.max_price!=null?'máx. '+money(i.max_price):null,i.exclude?'sin: '+esc(i.exclude):null,i.last_error?'⚠️ '+esc(i.last_error):null].filter(Boolean).join(' · ');

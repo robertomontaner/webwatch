@@ -73,7 +73,7 @@ En **Productos** hay dos funciones y tu lista de lo que vigilas:
 - **📈 Sube en ventas en amazon.es:** cada 3 horas lee **Más vendidos**; salen los productos que ganan puestos o entran en el top 20.
 - **Aviso al momento** (escritorio y Telegram): solo un 💥 *posible error de precio* (la mitad de su precio mediano, o un 70 % menos que el recomendado) con buenas opiniones y sin chollo activo en Chollometro.
 - Botones: *Vigilar* (pasa a Vigilando) y *No me interesa*.
-- **🔗 y 🤖** en cada producto: copian el enlace, o un prompt con sus datos (título, precio, referencia, opiniones) para que tu IA te dé título, precio y descripción listos para subir el chollo a Chollometro.
+- **🔗 Enlace y 🤖 Prompt** en cada producto (también en los chollos de Chollometro): copian el enlace, o un prompt con sus datos (título, precio, referencia, opiniones) para que tu IA te dé título, precio y descripción listos para subir el chollo a Chollometro.
 - **«ya está publicado»:** si la búsqueda en Chollometro no lo encontró pero ya está, márcalo; manda sobre la comprobación automática y no te avisa de él. «deshacer» quita la marca.
 - **Filtros a la izquierda:** qué (bajadas, Chollometro, sube en ventas), tipo de producto, precio y estado en Chollometro, con el número de cada uno, y ordenar por precio o bajada.
 
