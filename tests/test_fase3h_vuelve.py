@@ -111,7 +111,7 @@ def test_comprobacion_usa_lo_ya_leido_y_el_asin_exacto(con, monkeypatch):
     seed(con, 1, "B000000001", expired=False, age=2)  # ya leído de Chollometro y vivo: sin red
     assert amazon_es.check_es(con, None, "https://www.chollometro.com", {}, "B000000001", "Producto B000000001") == "activo"
     # título distinto pero precio parecido: se sigue el enlace y lleva al mismo ASIN
-    found = [dict(deal(50, price=19.5, expired=False, age=1, title="Otro nombre comercial"), score=0)]
+    found = [dict(deal(50, price=19.5, expired=False, age=1, title="Cargador rápido de Anker 65 W"), score=0)]
     monkeypatch.setattr(chollometro, "search_raw", lambda polite, base, q: [dict(f) for f in found])
     monkeypatch.setattr(chollometro, "query_for", lambda title, max_words=5: "anker cargador")
 
@@ -143,3 +143,75 @@ def test_la_vista_trae_los_publicables(con, ww):
     vuelve.store_prices(con, ["B000000001"], [item("B000000001", 19.0)])
     d = ww.build_view()["radar"]["discover"]
     assert [x["asin"] for x in d["vuelve"]] == ["B000000001"] and d["vuelve_stats"]["products"] == 1
+
+
+SHOPS = {"comeback": {**CC, "shop_checks_per_run": 5, "shops": {
+    "pccomponentes": {"name": "PcComponentes", "host": "pccomponentes.com"},
+    "elcorteingles": {"name": "El Corte Inglés", "host": "elcorteingles.es"},
+    "fnac": {"name": "Fnac", "host": "fnac.es", "enabled": False}}}}
+PCC = "https://www.pccomponentes.com/logitech-g305"
+
+
+def test_otras_tiendas_solo_las_configuradas(con):
+    from productos import vuelve
+    n = vuelve.store(con, [deal(1, merchant="PcComponentes"), deal(2, merchant="El Corte Inglés"),
+                           deal(3, merchant="Fnac"), deal(4, merchant="MediaMarkt"), deal(5)], "x", SHOPS["comeback"],
+                     cfg=SHOPS)
+    assert n == 3
+    assert {r["thread_id"]: r["shop"] for r in con.execute("SELECT thread_id, shop FROM past_deals")} == {
+        "1": "pccomponentes", "2": "elcorteingles", "5": "amazon"}
+    assert vuelve.url_key(PCC + "?utm_source=x&ref=1", "pccomponentes.com") == PCC
+    assert vuelve.url_key("https://www.otra.com/p", "pccomponentes.com") is None
+    assert "PcComponentes" in vuelve.queries(con, SHOPS) and "Fnac" not in vuelve.queries(con, SHOPS)
+
+
+def test_precio_de_otra_tienda_y_publicable(con):
+    from productos import amazon_es, vuelve
+
+    class R:
+        def __init__(self, text, code=200):
+            self.text, self.status_code = text, code
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise RuntimeError(self.status_code)
+
+    class P:
+        seen = []
+
+        def get(self, url, **kw):
+            self.seen.append(url)
+            if "roto" in url:
+                return R("", 403)
+            return R('<html><head><title>Logitech G305</title><script type="application/ld+json">{"@type": "Product", '
+                     '"name": "Logitech G305", "offers": {"@type": "Offer", "price": "29.99", "priceCurrency": "EUR"}}'
+                     '</script></head><body></body></html>')
+
+    vuelve.store(con, [deal(1, price=29.99, merchant="PcComponentes", title="Logitech G305"),
+                       deal(2, price=10, merchant="PcComponentes"), deal(3)], "x", SHOPS["comeback"], cfg=SHOPS)
+    con.execute("UPDATE past_deals SET asin = ?, resolved = 1 WHERE thread_id = '1'", (PCC,))
+    con.execute("UPDATE past_deals SET asin = ?, resolved = 1 WHERE thread_id = '2'", (PCC + "-roto",))
+    con.execute("UPDATE past_deals SET asin = 'B000000003', resolved = 1 WHERE thread_id = '3'")
+    assert vuelve.due_asins(con, SHOPS, 10) == ["B000000003"]          # el lote de Amazon no lleva URLs
+    st = vuelve.check_shop_prices(con, P(), SHOPS)
+    assert st == {"shop_asked": 2, "shop_priced": 1} and "B000000003" not in "".join(P.seen)
+    out = vuelve.listing(con, SHOPS)
+    assert len(out) == 1 and out[0]["asin"] == PCC and out[0]["url"] == PCC
+    assert out[0]["shop"] == "pccomponentes" and out[0]["merchant"] == "PcComponentes"
+    assert "en PcComponentes" in vuelve.message({**out[0], "es_status": "sin_chollo"})
+    assert amazon_es.listing(con, {}) == [] or all(not x["asin"].startswith("http") for x in amazon_es.listing(con, {}))
+    f = {"merchant": "PcComponentes", "link_host": None}
+    assert vuelve.same_shop(f, PCC) and not vuelve.same_shop({"merchant": "Amazon"}, PCC)
+    assert vuelve.same_shop({"merchant": "Amazon"}, "B000000003")
+
+
+def test_vigilar_un_producto_de_otra_tienda(con, ww):
+    from productos import tareas, vuelve
+    vuelve.store_prices(con, [PCC], [{"asin": PCC, "title": "Logitech G305", "price": 29.99, "image_url": None,
+                                      "rating": None, "reviews": None}])
+    con.commit()
+    r = tareas.discover_act(PCC, "vigilar")
+    assert r["status"] == "vigilando"
+    row = con.execute("SELECT l.url, l.shop, p.title FROM listings l JOIN products p ON p.id = l.product_id "
+                      "WHERE l.product_id = ?", (r["product_id"],)).fetchone()
+    assert row["url"] == PCC and row["title"] == "Logitech G305"

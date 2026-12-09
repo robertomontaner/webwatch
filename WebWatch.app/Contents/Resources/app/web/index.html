@@ -255,7 +255,7 @@ kbd{font:11px -apple-system,system-ui;background:var(--chip);border:1px solid va
     <div><b>WebWatch</b><small id="ver">sin IA · local</small></div></div>
   <button class="nav on" data-tab="webs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18"/></svg><span class="lbl">Páginas</span><span class="n" id="nWebs"></span></button>
   <button class="nav" data-tab="prod"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg><span class="lbl">Productos</span><span class="n" id="nProd"></span></button>
-  <button class="nav" data-tab="disc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/></svg><span class="lbl">Descubrir</span><span class="n" id="nDisc"></span></button>
+  <button class="nav" data-tab="disc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/></svg><span class="lbl">Rastreador</span><span class="n" id="nDisc"></span></button>
   <button class="nav" data-tab="hist"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg><span class="lbl">Historial</span><span class="n" id="nUnseen"></span></button>
   <button class="nav" data-tab="set"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span class="lbl">Ajustes</span></button>
   <div class="grow"></div>
@@ -400,7 +400,7 @@ kbd{font:11px -apple-system,system-ui;background:var(--chip);border:1px solid va
 <script>
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let S=null, editing=null, tab='webs', hFilter='all', openId=null, pview='find';
+let S=null, editing=null, tab='webs', hFilter='all', openId=null, pview='mon';
 
 async function api(path,body){
   const opt=body===undefined?{}:{method:'POST',headers:{'X-WW':'1','Content-Type':'application/json'},body:JSON.stringify(body)};
@@ -455,7 +455,7 @@ function renderSide(){
   const c=S.config,on1=w=>w.enabled!==false;
   $('#nWebs').textContent=secW('paginas').filter(on1).length||'';
   $('#nProd').textContent=secW('productos').filter(on1).length||'';
-  $('#nDisc').textContent=pubList().length||'';
+  $('#nDisc').textContent=((((S.radar||{}).monitor||{}).interests)||[]).reduce((n,i)=>n+i.hits.filter(h=>h.drop||h.new).length,0)||'';
   const u=$('#nUnseen');u.textContent=S.unseen||'';u.className='n'+(S.unseen?' hot':'');
   const on=!c.paused&&(!S.schedule.supported||S.schedule.installed);
   $('#pulse').className='pulse'+(on?'':' off');
@@ -487,7 +487,7 @@ function renderWebs(){
   [$('#sWebs'),$('#sAlerts')].forEach(x=>x.parentElement.classList.toggle('hide',C.sec==='productos'));
   $('#q').closest('.search').classList.toggle('hide',DI&&pview==='mon');$('#add').classList.toggle('hide',DI);
   if(DI)$('#secTitle').textContent={find:'Descubrir',mon:'Monitorizar'}[pview]||'Descubrir';
-  if(DI){if(!['find','mon'].includes(pview))pview='find';renderPSec();if(pview==='mon'){renderMonitor(q);return}renderDiscover(q);return}
+  if(DI){if(!['find','mon'].includes(pview))pview='mon';renderPSec();if(pview==='mon'){renderMonitor(q);return}renderDiscover(q);return}
   if(!all.length){L.innerHTML=`<div class="empty"><div style="font-size:34px">${C.sec==='productos'?'🏷️':'👀'}</div><h3>${C.empty[0]}</h3><p>${C.empty[1]}</p><button class="btn p" data-add>${C.empty[2]}</button></div>`;return}
   if(!ws.length){L.innerHTML='<div class="empty">Nada coincide con la búsqueda</div>';return}
   L.innerHTML=ws.map(w=>{const l=w.last||{},off=w.enabled===false;let chips=`<span class="chip">${TYPES[w.type]||w.type}</span>`;
@@ -514,7 +514,7 @@ function renderPSec(){const R=S.radar||{},D=R.discover||{},M=(R.monitor||{}).int
   const nd=pubList().length;
   const hs=(R.health||{}).sources||[];const paused=hs.filter(h=>h.paused_until&&h.paused_until>S.now);
   const lastRun=hs.map(h=>h.last_run_at).filter(Boolean).sort().pop();
-  $('#psec').innerHTML=`<div class="seg" id="pSeg"><button data-pv="find" class="${pview==='find'?'on':''}" title="Lo que la app encuentra sola: lo que puedes publicar ahora, bajadas en amazon.es y lo que arrasa en Chollometro">✨ Descubrir${nd?' · '+nd:''}</button><button data-pv="mon" class="${pview==='mon'?'on':''}" title="Tus intereses: lo que buscas, seguido en amazon.es y Chollometro">🎯 Monitorizar${M.length?' · '+M.length:''}</button></div>
+  $('#psec').innerHTML=`<div class="seg" id="pSeg"><button data-pv="mon" class="${pview==='mon'?'on':''}" title="Tus búsquedas guardadas: se repiten solas cada 2 horas en amazon.es, Chollometro y otras tiendas">🎯 Monitorizar${M.length?' · '+M.length:''}</button><button data-pv="find" class="${pview==='find'?'on':''}" title="Lo que la app encuentra sola: lo que puedes publicar ahora, bajadas en amazon.es y lo que arrasa en Chollometro">✨ Descubrir${nd?' · '+nd:''}</button></div>
     <div class="grow"></div><span class="sub">${R.running?'<span class="spin"></span> Buscando…':lastRun?'Radar: última búsqueda '+hace(lastRun):'Radar: aún no ha buscado'}${paused.length?' · ⚠️ en pausa: '+paused.map(h=>esc(h.source)).join(', '):''}</span>
     <button class="btn sm" data-radar-run ${R.running?'disabled':''} title="Lee ahora amazon.es, Chollometro y tus intereses sin esperar a la siguiente vuelta">↻ Actualizar</button>`}
 
@@ -538,7 +538,7 @@ const catLab=v=>esc(CAT[v]||(v==='—'?'Sin tipo':v)),priceLab=v=>v==='—'?'Sin
 /* 🥇 publicables: vuelve el chollo (caducado y otra vez a ese precio) + bajadas comprobadas y libres */
 const libre=x=>x.es_status==='sin_chollo'||x.es_status==='pasado';
 function pubList(){const D=((S&&S.radar)||{}).discover||{};
-  return [...(D.vuelve||[]).filter(x=>x.es_status!=='activo'&&x.status==='nuevo').map(x=>({...x,_k:'vuelve'})),
+  return [...(D.vuelve||[]).filter(x=>libre(x)&&x.status==='nuevo').map(x=>({...x,_k:'vuelve'})),
     ...(D.bajadas||[]).filter(x=>libre(x)&&x.status==='nuevo'&&!(D.vuelve||[]).some(v=>v.asin===x.asin)).map(x=>({...x,_k:'bajada'}))]}
 
 /* ✨ descubrir */
@@ -587,11 +587,11 @@ const amzUrl=a=>'https://www.amazon.es/dp/'+a;
 function amzRow(x,why){
   const stars=x.rating!=null?`★ ${String(x.rating).replace('.',',')}${x.reviews?` (${x.reviews.toLocaleString('es-ES')})`:''} · `:'';
   const price=`<div class="pz">${money(x.price)}</div>${x.discount&&x.basis_trusted?`<div><span class="was">${money(x.basis_price)}</span> <span class="off">−${Math.round(x.discount*100)} %</span></div><div class="sub">${esc((x.basis_label||'').toLowerCase())}</div>`:''}${x.min_before!=null?`<div class="sub" title="Lo más barato que lo ha visto WebWatch antes">antes mín. ${money(x.min_before)}</div>`:''}`;
-  const btns=x.status==='nuevo'?`<button class="btn p sm" data-dact="vigilar" data-asin="${esc(x.asin)}" title="Pasa a Vigilando: te aviso cuando baje">Vigilar</button><button class="btn ghost sm" data-dact="descartar" data-asin="${esc(x.asin)}">No me interesa</button>`
+  const btns=x.status==='nuevo'?`<button class="btn p sm" data-dact="vigilar" data-asin="${esc(x.asin)}" title="Pasa a Productos: te aviso cuando baje">Vigilar</button><button class="btn ghost sm" data-dact="descartar" data-asin="${esc(x.asin)}">No me interesa</button>`
     :x.status==='vigilando'?'<span class="chip ok">vigilando</span>':`<button class="btn sm" data-dact="recuperar" data-asin="${esc(x.asin)}">Recuperar</button>`;
-  const sh=shareBtns({title:x.title,url:amzUrl(x.asin),price:x.price,basis:x.basis_trusted||x.basis_label?x.basis_price:null,basis_label:x.basis_label,min_before:x.min_before,rating:x.rating,reviews:x.reviews,category:x.category,deal_price:x.deal_price,deal_temp:x.deal_temp,deal_url:x.deal_url});
+  const other=x.shop&&x.shop!=='amazon',sh=shareBtns({title:x.title,url:x.url||amzUrl(x.asin),store:other?x.merchant:null,price:x.price,basis:x.basis_trusted||x.basis_label?x.basis_price:null,basis_label:x.basis_label,min_before:x.min_before,rating:x.rating,reviews:x.reviews,category:x.category,deal_price:x.deal_price,deal_temp:x.deal_temp,deal_url:x.deal_url});
   return `<tr><td>${img(x.image_url)}</td><td class="pc"><div class="pt" title="${esc(x.title)}">${x.signals.includes('error')?'💥 ':''}${esc(x.title)}</div>
-    <div class="sub">${stars}${x.category?esc(CAT[x.category]||x.category)+' · ':''}${why(x)} · <a href="#" class="amz" data-ext="${esc(x.url)}">🇪🇸 amazon.es ↗</a></div></td>
+    <div class="sub">${stars}${x.category?esc(CAT[x.category]||x.category)+' · ':''}${why(x)} · <a href="#" class="amz" data-ext="${esc(x.url)}">${other?'🏬 '+esc(x.merchant):'🇪🇸 amazon.es'} ↗</a></div></td>
     <td class="ec">${esCell(x)}</td><td class="num pr">${price}</td><td><div class="racts">${btns}<div class="shr">${sh}</div></div></td></tr>`}
 function cholloRow(c){const s=(c.sources||[])[0]||{};
   const btns=`<button class="btn p sm" data-cand="vigilar" data-id="${c.id}" title="Pasa a Vigilando en amazon.es">Vigilar</button><button class="btn ghost sm" data-cand="no_vigilar" data-id="${c.id}">No me interesa</button><div class="shr">${shareBtns({title:c.title,url:c.asin?amzUrl(c.asin):s.url,price:c.price_eur,temperature:c.max_temp,deal:s.url,category:c.category})}</div>`;
@@ -606,7 +606,7 @@ function renderDiscover(q){const R=S.radar||{},D=R.discover||{},L=$('#list');
   const warn=ams&&ams.paused_until&&ams.paused_until>S.now?`<div class="banner warn">⚠️ amazon.es pidió verificación (captcha): pausado hasta ${esc(ams.paused_until.slice(0,16))}. No se intenta saltar.</div>`:'';
   if(DSHOW){const d=(D.done||[]).filter(f);L.innerHTML=`<div class="rbar"><b>Vigilados y descartados</b><div class="grow"></div><button class="btn ghost sm" data-dshow>← Volver</button></div>`+
     (d.length?`<div class="rtbl"><table><tbody>${d.map(x=>amzRow(x,()=>'')).join('')}</tbody></table></div>`:'<div class="empty">Nada todavía</div>');return}
-  const AH='<th></th><th>Producto</th><th>En Chollometro</th><th class="num">amazon.es</th><th></th>';
+  const AH='<th></th><th>Producto</th><th>En Chollometro</th><th class="num">Precio</th><th></th>';
   const pubs=pubList(),pubA=new Set(pubs.map(x=>x.asin));
   const all=[...pubs.map(x=>({...x,_s:'pub',_p:x.price,_o:x._k==='vuelve'?x.saving:x.discount||0})),
     ...(D.bajadas||[]).filter(x=>!pubA.has(x.asin)).map(x=>({...x,_s:'bajadas',_p:x.price,_o:x.discount||(x.min_before&&x.price?1-x.price/x.min_before:0)})),
@@ -615,14 +615,15 @@ function renderDiscover(q){const R=S.radar||{},D=R.discover||{},L=$('#list');
   const SECL={pub:'🥇 Publicables ahora',bajadas:'📉 Otras bajadas',chollometro:'🔥 Arrasa en Chollometro',tendencias:'📈 Sube en ventas'};
   const defs=[['sec','Qué',x=>[x._s],v=>SECL[v],Object.keys(SECL)],['cat','Tipo de producto',x=>[x.category||'—'],catLab],
     ['price','Precio',x=>priceB(x._p),priceLab,PRICEB.map(b=>b[0]).concat(['—'])],
+    ['shop','Tienda',x=>[x._s==='chollometro'?((x.shops||[])[0]||'Amazon'):x.merchant||'Amazon'],v=>esc(v),['Amazon']],
     ['es','En Chollometro',x=>[x.es_status||'nc'],v=>v==='nc'?'Sin comprobar':esc(DES[v][0]),['sin_chollo','pasado','activo','nc']]];
   const vis=xsort('d',all.filter(x=>xpass('d',defs,x)),x=>x._p,x=>x._o),of=k=>vis.filter(x=>x._s===k),secOn=k=>!(XF.d.sec||new Set()).size||XF.d.sec.has(k);
   const why=x=>x.signals.includes('error')?'<b>posible error de precio</b>':x.signals.includes('bajada')?(x.min_before!=null&&x.price<x.min_before?'más barato que nunca':'muy por debajo de su precio habitual'):'';
   const up=x=>`#${x.rank} en Más vendidos ${x.rank_move==='entra'?'(entra)':'(+'+x.rank_move+' puestos)'}`;
   const VS=D.vuelve_stats||{},fecha=d=>(d||'').slice(0,10).split('-').reverse().join('/');
-  const back=x=>x._k==='vuelve'?`<b>🔁 vuelve el chollo</b>: fue chollo a ${money(x.deal_price)} (${Math.round(x.deal_temp)}°, ${fecha(x.deal_at)}, ya caducado) · <a href="#" data-ext="${esc(x.deal_url)}">chollo anterior ↗</a>`:why(x);
+  const back=x=>x._k==='vuelve'?`<b>🔁 vuelve el chollo</b>: fue chollo${x.shop&&x.shop!=='amazon'?' en '+esc(x.merchant):''} a ${money(x.deal_price)} (${Math.round(x.deal_temp)}°, ${fecha(x.deal_at)}, ya caducado) · <a href="#" data-ext="${esc(x.deal_url)}">chollo anterior ↗</a>`:why(x);
   L.innerHTML=warn+`<div class="rlay">${xside('d',defs,all)}<div>`+(!secOn('pub')?'':
-    dSection('🥇 Publicables ahora',`Lo que puedes subir tú a Chollometro: productos que <b>ya fueron chollo caliente</b>, ese chollo caducó y hoy vuelven a ese precio (o menos) en amazon.es, y bajadas ya buscadas en Chollometro sin chollo activo. Vigilo <b>${VS.products||0}</b> productos que fueron chollo (${VS.checked_today||0} precios mirados hoy${VS.pending?`, ${VS.pending} chollos por identificar`:''}); la lista crece sola cada media hora. Comprueba siempre el precio antes de publicar.`,
+    dSection('🥇 Publicables ahora',`Lo que puedes subir tú a Chollometro: productos que <b>ya fueron chollo caliente</b>, ese chollo caducó y hoy vuelven a ese precio (o menos) en la tienda (Amazon, PcComponentes, Carrefour, El Corte Inglés, Lidl, Miravia), y bajadas de Amazon ya buscadas en Chollometro sin chollo activo. Vigilo <b>${VS.products||0}</b> productos que fueron chollo (${VS.checked_today||0} precios mirados hoy${VS.pending?`, ${VS.pending} chollos por identificar`:''}); la lista crece sola cada media hora. Comprueba siempre el precio antes de publicar.`,
       of('pub').map(x=>amzRow(x,back)),VS.products?'Ahora mismo ninguno de los productos vigilados está a precio de chollo sin publicar. Te aviso cuando salga uno.':'Recogiendo chollos pasados de Chollometro… los primeros resultados salen en una o dos horas.',AH))+(!secOn('bajadas')?'':
     dSection('📉 Otras bajadas en amazon.es','Bajadas de las Ofertas de Amazon que ya están publicadas en Chollometro o aún no se han comprobado. Te aviso por Telegram de los <b>💥 errores de precio</b>.',
       of('bajadas').map(x=>amzRow(x,why)),(D.bajadas||[]).length?'Nada con estos filtros.':'Aún nada. Las bajadas aparecen a medida que WebWatch tiene historial de precios (unas horas).',AH))+(!secOn('chollometro')?'':
@@ -634,33 +635,33 @@ function renderDiscover(q){const R=S.radar||{},D=R.discover||{},L=$('#list');
 
 /* 🎯 monitorizar */
 let MOPEN=new Set(),MALL=new Set(),MBUSY=false;
-const isAmz=h=>h.kind==='amazon'||!h.merchant||/amazon/i.test(h.merchant);
+const isAmz=h=>h.kind==='amazon'||(h.kind!=='tienda'&&(!h.merchant||/amazon/i.test(h.merchant)));
 function hitRow(i,h){const k=h.kind==='chollometro';
-  return `<tr><td>${img(h.image_url)}</td><td class="pc"><div class="pt" title="${esc(h.title)}">${h.drop?'📉 ':''}${esc(h.title)}</div>
-    <div class="sub">${!k&&h.es_status?`<span class="esb ${h.es_status}">${h.es_manual?'🔥 Publicado (tú)':DES[h.es_status][0]}</span> · `:''}${k?`🔥 Chollometro${h.temperature!=null?' · '+Math.round(h.temperature)+'°':''}${h.merchant?' · en <b>'+esc(h.merchant)+'</b>':''}`:`amazon.es${h.rating!=null?' · ★ '+String(h.rating).replace('.',',')+(h.reviews?' ('+h.reviews.toLocaleString('es-ES')+')':''):''}`} · <a href="#" data-ext="${esc(h.url)}">ver ↗</a></div></td>
+  return `<tr><td>${img(h.image_url)}</td><td class="pc"><div class="pt" title="${esc(h.title)}">${h.drop?'📉 ':''}${h.new?'<span class="chip ok">🆕 nuevo</span> ':''}${esc(h.title)}</div>
+    <div class="sub">${!k&&h.es_status?`<span class="esb ${h.es_status}">${h.es_manual?'🔥 Publicado (tú)':DES[h.es_status][0]}</span> · `:''}${k?`🔥 Chollometro${h.temperature!=null?' · '+Math.round(h.temperature)+'°':''}${h.merchant?' · en <b>'+esc(h.merchant)+'</b>':''}`:`${h.kind==='tienda'?'🏬 <b>'+esc(h.merchant)+'</b>':'amazon.es'}${h.rating!=null?' · ★ '+String(h.rating).replace('.',',')+(h.reviews?' ('+h.reviews.toLocaleString('es-ES')+')':''):''}`} · <a href="#" data-ext="${esc(h.url)}">ver ↗</a></div></td>
     <td class="num pr"><div class="pz">${money(h.price)}</div>${h.drop?`<div class="off">antes ${money(h.min_before)}</div>`:h.min_seen&&h.min_seen<h.price?`<div class="sub">mín. visto ${money(h.min_seen)}</div>`:''}</td>
-    <td><div class="racts">${h.watching?'<span class="chip ok">vigilando</span>':!isAmz(h)?'':`<button class="btn p sm" data-mwatch="${i.id}" data-kind="${h.kind}" data-ref="${esc(h.ref)}" title="${k?'Busco su enlace de Amazon y':'Lo'} paso a Vigilando: te aviso cuando baje en amazon.es">Vigilar</button>`}<button class="btn ghost sm" data-mhide="${i.id}" data-kind="${h.kind}" data-ref="${esc(h.ref)}" title="Lo quito de este interés y no vuelve a salir">No es esto</button>${!k&&h.asin?pubBtn(h):''}<div class="shr">${k?shareBtns({title:h.title,url:h.asin?amzUrl(h.asin):h.url,store:h.merchant||'[COMPROBAR] (enlace de Chollometro)',price:h.price,temperature:h.temperature,deal:h.url}):shareBtns({title:h.title,url:h.url,price:h.price,basis:h.basis_price,min_before:h.min_before,rating:h.rating,reviews:h.reviews})}</div></div></td></tr>`}
+    <td><div class="racts">${h.watching?'<span class="chip ok">vigilando</span>':(h.kind==='tienda'?!h.can_watch:!isAmz(h))?'':`<button class="btn p sm" data-mwatch="${i.id}" data-kind="${h.kind}" data-ref="${esc(h.ref)}" title="${k?'Busco su enlace de Amazon y':'Lo'} paso a Productos: te aviso cuando baje">Vigilar</button>`}<button class="btn ghost sm" data-mhide="${i.id}" data-kind="${h.kind}" data-ref="${esc(h.ref)}" title="Lo quito de este interés y no vuelve a salir">No es esto</button>${!k&&h.asin?pubBtn(h):''}<div class="shr">${k?shareBtns({title:h.title,url:h.asin?amzUrl(h.asin):h.url,store:h.merchant||'[COMPROBAR] (enlace de Chollometro)',price:h.price,temperature:h.temperature,deal:h.url}):shareBtns({title:h.title,url:h.url,store:h.kind==='tienda'?h.merchant:null,price:h.price,basis:h.basis_price,min_before:h.min_before,rating:h.rating,reviews:h.reviews})}</div></div></td></tr>`}
 function interestCard(i,vh,filtered){const open=MOPEN.has(i.id),all=MALL.has(i.id)||filtered,hs=all?vh:vh.slice(0,6),drops=i.hits.filter(h=>h.drop).length;
-  const meta=[i.last_run_at?'buscado '+hace(i.last_run_at):'⏳ se busca en la próxima vuelta',i.best!=null?'desde '+money(i.best)+' en amazon.es':null,
+  const meta=[i.last_run_at?'buscado '+hace(i.last_run_at):'⏳ se busca en la próxima vuelta',i.best!=null?'lo más barato '+money(i.best):null,
     (i.min_price??i.band_min)!=null?`desde ${money(i.min_price??i.band_min)}${i.min_price==null?' (auto)':''}`:null,i.max_price!=null?'máx. '+money(i.max_price):null,i.exclude?'sin: '+esc(i.exclude):null,i.last_error?'⚠️ '+esc(i.last_error):null].filter(Boolean).join(' · ');
-  return `<div class="icard ${i.enabled?'':'off'}"><div class="ihead"><b>${esc(i.query)}</b>${drops?` <span class="chip ok">📉 ${drops} bajada${drops>1?'s':''}</span>`:''}<span class="sub">${meta}</span><div class="grow"></div>
+  return `<div class="icard ${i.enabled?'':'off'}"><div class="ihead"><b>${esc(i.query)}</b>${drops?` <span class="chip ok">📉 ${drops} bajada${drops>1?'s':''}</span>`:''}${i.new_n?` <span class="chip ok">🆕 ${i.new_n} nuevo${i.new_n>1?'s':''}</span>`:''}<span class="sub">${meta}</span><div class="grow"></div>
     <button class="btn ghost sm" data-medit="${i.id}" title="Palabras a excluir y precios">⚙️</button><button class="btn ghost sm" data-mtoggle="${i.id}" title="${i.enabled?'Pausar':'Reanudar'}">${i.enabled?'⏸':'▶'}</button><button class="btn ghost sm" data-mdel="${i.id}" title="Quitar este interés">✕</button></div>
     ${open?`<div class="iedit"><label>Excluir palabras <input id="mx${i.id}" value="${esc(i.exclude||'')}" placeholder="juego, funda, mando"></label><label>Precio mínimo <input id="mn${i.id}" value="${i.min_price??''}" placeholder="auto ${i.band_min!=null?money(i.band_min):''}"></label><label>Máximo <input id="mm${i.id}" value="${i.max_price??''}" placeholder="sin límite"></label><button class="btn p sm" data-msave="${i.id}">Guardar</button><span class="sub">Por debajo de tu máximo, te aviso.</span></div>`:''}
     ${vh.length?`<div class="rtbl"><table><tbody>${hs.map(h=>hitRow(i,h)).join('')}</tbody></table></div>${vh.length>6&&!filtered?`<button class="btn ghost sm" data-mall="${i.id}">${all?'Ver menos':'Ver los '+vh.length}</button>`:''}`:filtered?'<div class="empty sm">Nada con estos filtros.</div>':i.last_run_at?'<div class="empty sm">Nada que encaje. Prueba con otras palabras o quita exclusiones.</div>':''}</div>`}
 function renderMonitor(q){const R=S.radar||{},M=((R.monitor||{}).interests||[]).filter(i=>!q||i.query.toLowerCase().includes(q)),L=$('#list');
   if(!$('#mbox')){L.innerHTML=`<div class="sbox" id="mbox"><div class="row"><input class="big" id="mq" placeholder="¿Qué quieres seguir? p. ej. consola nintendo switch 2, aspiradora sin cable dyson…" autocomplete="off"><button class="btn p" data-mgo>🎯 Buscar y seguir</button></div>
-    <div class="as"><span>Lo busco ahora en amazon.es y Chollometro y queda guardado: el radar lo repite cada 6 horas y te avisa por Telegram si baja. Sé concreto («consola switch 2», no «switch»): los juegos y accesorios baratos se quitan solos.</span></div></div><div id="mlist"></div>`}
+    <div class="as"><span>Lo busco ahora en amazon.es, Chollometro y otras tiendas (PcComponentes, MediaMarkt, Miravia, Lidl, IKEA) y queda guardado. Se repite cada 2 horas; cada resultado se comprueba en Chollometro (libre o ya publicado). Las bajadas y lo nuevo se marcan aquí; a Telegram solo va lo muy interesante: bajadas del 15 % sin publicar o por debajo de tu precio máximo. Sé concreto («consola switch 2», no «switch»): los juegos y accesorios baratos se quitan solos.</span></div></div><div id="mlist"></div>`}
   const allH=M.flatMap(i=>i.hits.map(h=>({...h,_i:String(i.id)})));
   const defs=[['int','Interés',h=>[h._i],v=>esc((M.find(i=>String(i.id)===v)||{}).query||v),M.map(i=>String(i.id))],
-    ['where','Dónde',h=>[h.kind],v=>v==='amazon'?'🇪🇸 amazon.es':'🔥 Chollometro',['amazon','chollometro']],
+    ['where','Dónde',h=>[h.kind],v=>v==='amazon'?'🇪🇸 amazon.es':v==='tienda'?'🏬 Otras tiendas':'🔥 Chollometro',['amazon','tienda','chollometro']],
     ['shop','Tienda',h=>[h.kind==='amazon'?'Amazon':h.merchant||'—'],v=>v==='—'?'Sin saber':esc(v),['Amazon']],
     ['es','En Chollometro',h=>[h.kind==='chollometro'||h.es_status==='activo'?'activo':h.es_status||'nc'],v=>v==='nc'?'Sin comprobar':esc(DES[v][0]),['sin_chollo','pasado','activo','nc']],
-    ['st','Estado',h=>[h.drop?'drop':null,h.watching?'watch':null,!h.drop&&!h.watching?'none':null].filter(Boolean),v=>({drop:'📉 Ha bajado',watch:'👁 Vigilando',none:'Sin novedad'})[v],['drop','watch','none']],
+    ['st','Estado',h=>[h.drop?'drop':null,h.new?'new':null,h.watching?'watch':null,!h.drop&&!h.new&&!h.watching?'none':null].filter(Boolean),v=>({drop:'📉 Ha bajado',new:'🆕 Nuevo',watch:'👁 Vigilando',none:'Sin novedad'})[v],['drop','new','watch','none']],
     ['price','Precio',h=>priceB(h.price),priceLab,PRICEB.map(b=>b[0]).concat(['—'])]];
   const filt=Object.values(XF.m).some(x=>x.size)||XSORT.m!=='rel';
   const vis=xsort('m',allH.filter(h=>xpass('m',defs,h)),h=>h.price,h=>h.min_before&&h.price?1-h.price/h.min_before:0);
   const cards=M.map(i=>[i,vis.filter(h=>h._i===String(i.id))]).filter(([i,vh])=>!filt||vh.length);
-  $('#mlist').innerHTML=(MBUSY?'<div class="empty"><span class="spin"></span> Buscando en amazon.es y Chollometro… (unos 30 s)</div>':'')+
+  $('#mlist').innerHTML=(MBUSY?'<div class="empty"><span class="spin"></span> Buscando en amazon.es, Chollometro y otras tiendas… (unos 40 s)</div>':'')+
     (M.length?`<div class="rlay">${xside('m',defs,allH)}<div>${cards.length?cards.map(([i,vh])=>interestCard(i,vh,filt)).join(''):'<div class="empty">Nada con estos filtros.</div>'}</div></div>`:'<div class="empty">Aún no sigues nada. Escribe arriba lo que te interesa.</div>')}
 function doMonitor(){const q=$('#mq').value.trim();if(q.length<3)return toast('Escribe al menos 3 letras',true);
   MBUSY=true;renderWebs();api('/api/monitor/search',{q}).then(r=>{MBUSY=false;toast(r.message);$('#mq').value='';lastTag=null;load()}).catch(x=>{MBUSY=false;toast(x.message,true);renderWebs()})}

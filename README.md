@@ -1,4 +1,4 @@
-# 👁 WebWatch 3.9 para Mac
+# 👁 WebWatch 3.10 para Mac
 
 Vigila páginas web y te avisa cuando cambian: el estado de la obra de tu piso, ofertas en Amazon o AliExpress, stock... Funciona **sin IA**: solo aplica las reglas que tú le pones. Todo se queda en tu Mac.
 
@@ -72,8 +72,9 @@ Lo que puedes subir tú a Chollometro, no lo que ya está:
 
 - **🔁 Vuelve el chollo:** WebWatch recoge los chollos de Amazon más calientes del último año en Chollometro (caducados incluidos) y vigila el precio de esos productos en amazon.es. Cuando el chollo caducó, no hay otro activo y el precio de hoy es igual o menor, sale aquí y te avisa (escritorio y Telegram, una vez por producto).
 - **Cómo lo hace sin machacar a nadie:** cada media hora lee 2 páginas de chollos pasados y saca el producto de unos 15; los precios se miran por lotes (una sola búsqueda de amazon.es da el de 12 productos). La lista de productos vigilados crece sola; también entran los chollos pasados de tus intereses.
+- **Otras tiendas:** lo mismo con PcComponentes, Carrefour, El Corte Inglés, Lidl y Miravia. El precio se lee de la página de cada producto (unos 10 por vuelta, sin navegador). Se cambian en `radar.yaml` → `comeback.shops`. No entran MediaMarkt, AliExpress ni IKEA (su página no da el precio) ni Fnac o Leroy Merlin (bloquean a los bots).
 - **Bajadas libres:** las bajadas de las Ofertas de Amazon ya buscadas en Chollometro y sin chollo activo.
-- **Comprobación en Chollometro más segura:** primero lo que WebWatch ya ha leído de Chollometro con ese mismo producto; luego busca por marca y modelo; y de los chollos vivos parecidos (o de precio parecido) sigue el enlace: si llevan al mismo producto de Amazon, está publicado seguro aunque el título sea otro.
+- **Comprobación en Chollometro más segura:** primero lo que WebWatch ya ha leído de Chollometro con ese mismo producto; luego hasta tres búsquedas, de la más concreta a «marca + modelo» (los títulos de Amazon llevan cifras que dejan la búsqueda vacía, y Chollometro rellena con chollos que no tienen que ver: se descartan); cuenta como publicado un chollo vivo con la misma marca y modelo aunque sea otro color; y de los dudosos se sigue el enlace: si llevan al mismo producto de Amazon, está publicado seguro. Lo «libre» se vuelve a buscar cada 6 horas. En «Publicables» solo sale lo ya comprobado.
 - **🤖 Prompt:** copia las instrucciones para un agente con tu Chrome (Claude, ChatGPT…): comprueba el precio en la tienda, mira que no esté ya en Chollometro y lo publica con tu cuenta; si algo no cuadra, para y te pregunta. WebWatch no publica nada por sí mismo.
 - Se ajusta en `radar.yaml`, apartado `comeback` (grados mínimos, búsquedas, cuántos precios por vuelta). Para no recibir avisos: `comeback.notify: false`.
 
@@ -90,6 +91,9 @@ Lo que puedes subir tú a Chollometro, no lo que ya está:
 
 ### 🎯 Monitorizar (tus intereses)
 
+- **Es la función principal:** tus búsquedas guardadas se repiten solas **cada 2 horas** en amazon.es, Chollometro y otras tiendas (PcComponentes, MediaMarkt, Miravia, Lidl e IKEA). Las tiendas se cambian en `radar.yaml` → `monitor.shops`. No entran Carrefour, Fnac, Decathlon ni Worten (bloquean el buscador) ni El Corte Inglés (no se puede leer).
+- **Libre o ya publicado:** cada resultado se comprueba en Chollometro (unos 10 por vuelta, primero bajadas y novedades). Un parecido de título solo cuenta dentro de la misma tienda; de otra tienda, solo si es la misma marca y modelo.
+- **Novedades y avisos:** lo que aparece nuevo y las bajadas se marcan en el panel (🆕, 📉). A Telegram solo va lo muy interesante: una bajada del 15 % o más que no esté publicada, o un precio por debajo de tu máximo. ✨ Descubrir ya no manda avisos.
 - Escribe lo que quieres seguir («consola nintendo switch 2», «aspiradora robot») y pulsa **Buscar y seguir**: lo busca al momento en amazon.es y en Chollometro y queda guardado como interés. Lo que buscabas antes también aparece aquí; quita lo que no quieras con ✕ o páusalo con ⏸.
 - **Solo lo relevante:** coge los 20 primeros resultados de amazon.es (sin patrocinados) y quita lo que cuesta mucho menos que lo normal para esa búsqueda (si buscas una consola, fuera los juegos, mandos y fundas). Con ⚙️ pones palabras a excluir y un precio mínimo o máximo. «No es esto» quita un resultado.
 - **Vigilar** en cada resultado lo pasa a Vigilando en amazon.es. Un chollo de Chollometro también, si es de Amazon (se sigue su enlace para sacar el producto); de otras tiendas (AliExpress, Fnac…) no se puede.

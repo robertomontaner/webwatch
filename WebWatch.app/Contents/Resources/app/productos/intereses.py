@@ -17,7 +17,7 @@ from urllib.parse import quote_plus
 from bs4 import BeautifulSoup
 
 from nucleo.base import now
-from productos import amazon_es, chollometro, gustos
+from productos import amazon_es, chollometro, gustos, tiendas
 
 FMT = "%Y-%m-%d %H:%M:%S"
 
@@ -35,18 +35,22 @@ def listing(con):
         q = ",".join("?" * len(asins))
         status = {r["asin"]: dict(r) for r in con.execute(
             f"SELECT asin, status, es_status, es_url, es_manual FROM amz_items WHERE asin IN ({q})", list(asins))}
+    recent = (datetime.now() - timedelta(hours=NEW_HOURS)).strftime(FMT)
+    base = _baselines(con)
     out = []
     for r in rows:
         d = dict(r)
         hs = by.get(r["id"], [])
         for h in hs:
             h["drop"] = bool(h["min_before"] and h["price"] and h["price"] < h["min_before"] * 0.95)
+            h["new"] = _is_new(h, base, recent)
             a = status.get(h["asin"]) or {}
             h["watching"] = a.get("status") == "vigilando"
             h["es_status"], h["es_url"], h["es_manual"] = a.get("es_status"), a.get("es_url"), a.get("es_manual")
-        hs.sort(key=lambda h: (not h["drop"], h["kind"] != "chollometro", h["price"] or 9e9))
+        hs.sort(key=lambda h: (not h["drop"], not h["new"], h["kind"] != "chollometro", h["price"] or 9e9))
         d["hits"] = hs
-        d["best"] = min((h["price"] for h in hs if h["price"] and h["kind"] == "amazon"), default=None)
+        d["new_n"] = sum(h["new"] for h in hs)
+        d["best"] = min((h["price"] for h in hs if h["price"] and h["kind"] != "chollometro"), default=None)
         out.append(d)
     return out
 
@@ -87,6 +91,23 @@ def act(con, b):
     else:
         raise ValueError("Acción no válida")
     return {"ok": True}
+
+
+NEW_HOURS = 48
+
+
+def _baselines(con):
+    """Primera vez que cada búsqueda dio resultados en cada sitio (Amazon, Chollometro, cada tienda)."""
+    return {(r["interest_id"], r["kind"], r["m"]): r["t"] for r in con.execute(
+        "SELECT interest_id, kind, CASE WHEN kind = 'tienda' THEN merchant ELSE '' END AS m, MIN(first_seen) AS t "
+        "FROM interest_hits GROUP BY 1, 2, 3")}
+
+
+def _is_new(h, base, recent):
+    """Apareció hace poco y después de la primera lectura de ese sitio para esa búsqueda: novedad (se ve en el
+    panel). Lo que sale la primera vez que se busca en un sitio no cuenta."""
+    first = base.get((h["interest_id"], h["kind"], h["merchant"] if h["kind"] == "tienda" else ""))
+    return bool(first and h["first_seen"] >= recent and h["first_seen"] > first)
 
 
 def due(con, every_hours, limit):
@@ -176,15 +197,16 @@ def _save_hit(con, iid, kind, d, t):
                      asin = COALESCE(excluded.asin, asin), merchant = COALESCE(excluded.merchant, merchant), min_before = min_seen, min_seen = MIN(COALESCE(min_seen, excluded.price), excluded.price)""",
                 (iid, kind, d["ref"], d["title"], d["url"], d.get("image_url"), d["price"], d.get("basis_price"),
                  d.get("rating"), d.get("reviews"), int(bool(d.get("expired"))), d.get("temperature"), t, t, d["price"],
-                 d.get("asin") if kind == "amazon" else None, "Amazon" if kind == "amazon" else d.get("merchant")))
+                 d.get("asin") if kind != "chollometro" else None, "Amazon" if kind == "amazon" else d.get("merchant")))
     return min_before
 
 
 def run_one(con, it, fetcher, polite, cfg, log=print):
-    """Busca un interés en amazon.es y en Chollometro. Devuelve {"amazon": n, "chollometro": n}."""
+    """Busca un interés en amazon.es, en Chollometro y en las otras tiendas.
+    Devuelve {"amazon": n, "chollometro": n, "tiendas": n}."""
     from nucleo.fetch import detect_block
     t = now()
-    stats = {"amazon": 0, "chollometro": 0}
+    stats = {"amazon": 0, "chollometro": 0, "tiendas": 0}
     html = fetcher.browser(search_url(it["query"]), None)
     detect_block(html, "amazon")
     found, (lo, hi) = relevant(parse_search(html), it, int((cfg.get("monitor") or {}).get("top_results", 20)))
@@ -210,12 +232,50 @@ def run_one(con, it, fetcher, polite, cfg, log=print):
                 continue  # la búsqueda de Pepper es floja: tienen que estar las palabras principales
             _save_hit(con, it["id"], "chollometro", dict(c, ref=str(c["thread_id"])), t)
             stats["chollometro"] += 1
+    if polite is not None:
+        stats["tiendas"] = _run_shops(con, it, polite, cfg, lo, hi, t, log)
     # lo que ya no sale en Amazon (agotado, otra búsqueda) no se borra: se queda con su última fecha
     con.execute("UPDATE interests SET last_run_at = ?, last_found = ?, last_error = NULL, band_min = ?, "
                 "runs = runs + 1 WHERE id = ?",
-                (t, stats["amazon"] + stats["chollometro"], lo, it["id"]))
+                (t, stats["amazon"] + stats["chollometro"] + stats["tiendas"], lo, it["id"]))
     log(f"[{now()}] Radar · interés «{it['query']}»: {stats}", flush=True)
     return stats
+
+
+def _on_topic(title, query):
+    """Los buscadores de las tiendas devuelven de todo: tienen que estar las palabras principales de la búsqueda."""
+    main, ws = gustos.words(query)[:3], set(gustos.words(title))
+    return bool(main) and sum(w in ws for w in main) >= min(2, len(main))
+
+
+def _run_shops(con, it, polite, cfg, lo, hi, t, log=print):
+    """Las otras tiendas, una petición a cada una. La que falla (bloqueo, formato nuevo) se salta."""
+    top = int((cfg.get("monitor") or {}).get("shop_results", 8))
+    n = 0
+    for key, shop in tiendas.shops(cfg).items():
+        try:
+            found = tiendas.search(polite, shop, it["query"])
+        except Exception as e:  # noqa: BLE001
+            log(f"[{now()}] Radar · «{it['query']}» en {shop.get('name', key)}: {type(e).__name__}: {str(e)[:80]}",
+                flush=True)
+            continue
+        kept = 0
+        for x in found:
+            if kept >= top:
+                break
+            if _excluded(x["title"], it["exclude"]) or not _on_topic(x["title"], it["query"]):
+                continue
+            if (lo is not None and x["price"] < lo) or (hi is not None and x["price"] > hi):
+                continue
+            name = shop.get("name") or key
+            # la URL hace de identificador (como el ASIN): historial y estado en Chollometro compartidos
+            amazon_es._upsert(con, {"asin": x["url"], "title": x["title"], "price": x["price"],
+                                    "image_url": x["image_url"], "rating": x["rating"], "reviews": x["reviews"]}, t, None)
+            amazon_es._record_price(con, x["url"], x["price"], "busqueda", t)
+            _save_hit(con, it["id"], "tienda", dict(x, ref=x["url"], asin=x["url"], merchant=name), t)
+            kept += 1
+        n += kept
+    return n
 
 
 def _refilter(con, iid):
@@ -229,36 +289,83 @@ def _refilter(con, iid):
                     (int(bool(bad)), iid, h["kind"], h["ref"]))
 
 
-# ---------------------------------------------------------------- avisos
-def to_notify(con, again=0.05):
-    """Bajadas en tus intereses: precio por debajo del mínimo visto antes, o que entra por debajo de tu precio máximo.
-    Un chollo nuevo en Chollometro también avisa (una vez)."""
-    rows = con.execute("""SELECT h.*, i.query, i.max_price, i.runs FROM interest_hits h JOIN interests i ON i.id = h.interest_id
+# ---------------------------------------------------------------- comprobar en Chollometro y avisos
+def _interesting(h, big):
+    """(orden, motivo) de un resultado que merece aviso de Telegram; None si no."""
+    p = h["price"]
+    if not p or h["kind"] == "chollometro":
+        return None
+    if h["max_price"] and p <= h["max_price"] and (h["min_before"] is None or h["min_before"] > h["max_price"]):
+        return 0, f"🎯 Por debajo de tu máximo ({h['max_price']:.2f} €)".replace(".", ",")
+    if h["min_before"] and p <= h["min_before"] * (1 - big):
+        return 1, f"📉 Baja un {round((1 - p / h['min_before']) * 100)} %: antes {h['min_before']:.2f} €".replace(".", ",")
+    return None
+
+
+def _latest(con):
+    return con.execute("""SELECT h.*, i.query, i.max_price, i.runs, a.es_status, a.es_checked_at,
+                                 a.es_manual, a.es_url
+                          FROM interest_hits h JOIN interests i ON i.id = h.interest_id
+                          LEFT JOIN amz_items a ON a.asin = h.asin
                           WHERE h.hidden = 0 AND i.enabled = 1 AND h.last_seen = i.last_run_at""").fetchall()
+
+
+def to_check(con, mc, n):
+    """Resultados que toca comprobar en Chollometro: primero lo que va a avisar, luego bajadas y novedades, y el
+    resto por precio. Los ya comprobados hace poco no se repiten."""
+    big = float(mc.get("telegram_drop", 0.15))
+    old = (datetime.now() - timedelta(hours=float(mc.get("es_recheck_hours", 6)))).strftime(FMT)
+    recent = (datetime.now() - timedelta(hours=NEW_HOURS)).strftime(FMT)
+    base = _baselines(con)
+    rows = []
+    for h in _latest(con):
+        if h["kind"] == "chollometro" or not h["asin"] or not h["price"] or h["es_manual"]:
+            continue
+        if h["es_checked_at"] and h["es_checked_at"] > old:
+            continue
+        drop = bool(h["min_before"] and h["price"] < h["min_before"] * 0.95)
+        rank = 0 if _interesting(h, big) else 1 if drop else 2 if _is_new(h, base, recent) else 3
+        rows.append((rank, h["es_checked_at"] or "", h["price"], h))
+    rows.sort(key=lambda r: r[:3])
+    seen, out = set(), []
+    for *_, h in rows:
+        if h["asin"] not in seen:
+            seen.add(h["asin"])
+            out.append(h)
+    return out[:n]
+
+
+def to_notify(con, mc=None, again=0.05):
+    """Telegram, solo lo muy interesante: entra por debajo de tu precio máximo, o baja mucho (15 %) respecto al
+    mínimo visto y no está ya publicado en Chollometro. Las novedades y las bajadas pequeñas se ven en el panel."""
+    big = float((mc or {}).get("telegram_drop", 0.15))
     out = []
-    for h in rows:
+    for h in _latest(con):
         p = h["price"]
         if not p or (h["notified_price"] and p > h["notified_price"] * (1 - again)):
             continue
-        if h["kind"] == "chollometro":  # solo los que aparecen después de la primera búsqueda
-            if not h["notified_price"] and h["runs"] > 1 and h["first_seen"] == h["last_seen"]:
-                out.append((h, "🔥 Nuevo chollo en Chollometro"))
+        why = _interesting(h, big)
+        if not why or (why[0] == 1 and h["es_status"] == "activo"):
             continue
-        if h["min_before"] and p < h["min_before"] * (1 - again):
-            out.append((h, f"📉 Baja: antes {h['min_before']:.2f} €".replace(".", ",")))
-        elif h["max_price"] and p <= h["max_price"] and (h["min_before"] is None or h["min_before"] > h["max_price"]):
-            out.append((h, f"🎯 Por debajo de tu máximo ({h['max_price']:.2f} €)".replace(".", ",")))
-    return out
+        out.append((why[0], h, why[1]))
+    out.sort(key=lambda x: (x[0], x[1]["price"]))
+    return [(h, why) for _, h, why in out]
+
+
+ES_LINE = {"sin_chollo": "🥇 Libre: no está en Chollometro", "pasado": "🥇 Libre: solo hay chollos caducados",
+           "activo": "🔥 Ya está publicado en Chollometro"}
 
 
 def message(h, why):
-    return (f"🎯 {h['query']}: {why}\n{h['title'][:110]}\n{h['price']:.2f} €".replace(".", ",", 1) +
-            f" · {'Chollometro' if h['kind'] == 'chollometro' else 'amazon.es'}\n{h['url']}")
+    shop = "amazon.es" if h["kind"] == "amazon" else h["merchant"] or "tienda"
+    es = ES_LINE.get(h["es_status"], "Chollometro: sin comprobar")
+    return (f"🎯 {h['query']}: {why}\n{h['title'][:110]}\n" + f"{h['price']:.2f} €".replace(".", ",") +
+            f" · {shop}\n{es}\n{h['url']}")
 
 
-def notify_new(con, send, max_per_run=5):
+def notify_new(con, send, max_per_run=5, mc=None):
     sent = 0
-    for h, why in to_notify(con)[:max_per_run]:
+    for h, why in to_notify(con, mc)[:max_per_run]:
         send(message(h, why))
         con.execute("UPDATE interest_hits SET notified_price = ? WHERE interest_id = ? AND kind = ? AND ref = ?",
                     (h["price"], h["interest_id"], h["kind"], h["ref"]))

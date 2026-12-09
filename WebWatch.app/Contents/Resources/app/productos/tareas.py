@@ -15,7 +15,7 @@ from datetime import datetime, timedelta
 
 from nucleo.base import DATA, now
 from nucleo.fetch import Blocked, Polite
-from productos import ajustes, amazon_es, candidatos, fx, intereses, objetivos, pepper, vuelve
+from productos import ajustes, amazon_es, candidatos, fx, intereses, objetivos, pepper, tiendas, vuelve
 from productos.db import autocommit, session
 
 LOCK = DATA / ".radar.lock"
@@ -124,7 +124,7 @@ def _discover_step(cfg, polite, log):
                 ec = cfg.get("es_check") or {}
                 out["discover_check"] = amazon_es.check_top(con, polite, base, ec, sec["bajadas"],
                                                             int(ac.get("es_check_per_run", 6)), min_nota=0,
-                                                            recheck_days=float(ec.get("recheck_days", 2)),
+                                                            recheck_days=float(ac.get("es_recheck_hours", 6)) / 24,
                                                             sig=ac.get("signals") or {})
             out["discover_notified"] = amazon_es.notify_new(con, items, ac, _send_discover, need_check=can_check)
     except Blocked as e:
@@ -178,6 +178,7 @@ def run_due(force=None, log=print):
         table = fx.rates(cfg.get("fx_fallback"))
         budget = [int(pep.get("max_resolves_per_run", 15))]
         read_any = amazon_read = monitored = comeback = False
+        monitor_ran = False
         for name, every, source, kind in due:
             started = time.time()
             ok, err = True, None
@@ -201,6 +202,7 @@ def run_due(force=None, log=print):
                         summary[name] = _monitor(con, cfg, polite, lambda: fetcher or _browser(), log)
                         fetcher = summary[name].pop("_fetcher", fetcher)
                         monitored = monitored or bool(summary[name].get("searched"))
+                        monitor_ran = True
                     elif kind == "comeback":
                         summary[name], fetcher = _comeback(con, cfg, polite, fetcher)
                         comeback = True
@@ -231,10 +233,8 @@ def run_due(force=None, log=print):
             summary.update(_discover_step(cfg, polite, log))
         if comeback:
             summary.update(_comeback_step(cfg, polite, log))
-        if monitored:
-            with session() as con:
-                summary["intereses_avisos"] = intereses.notify_new(
-                    con, _send_interest, int((cfg.get("monitor") or {}).get("max_alerts_per_run", 5)))
+        if monitor_ran:
+            summary.update(_monitor_step(cfg, polite, log))
         if read_any:
             with session() as con:
                 summary["chollometro_history"] = {"targets_changed": objetivos.update(con, cfg)}
@@ -268,6 +268,8 @@ def _comeback(con, cfg, polite, fetcher):
         fetcher = fetcher or _browser()
         lo, hi = (cfg.get("amazon") or {}).get("pause_seconds", (5, 10))
         st.update(vuelve.check_prices(con, fetcher, cfg, lambda: time.sleep(random.uniform(lo, hi))))
+    if vuelve.shops(cfg):
+        st.update(vuelve.check_shop_prices(con, polite, cfg))
     return st, fetcher
 
 
@@ -301,12 +303,33 @@ def _comeback_step(cfg, polite, log):
     return out
 
 
+def _monitor_step(cfg, polite, log=print):
+    """Tras buscar: comprueba en Chollometro lo encontrado (unos pocos por vuelta, lo importante primero) y avisa
+    por Telegram solo de lo muy interesante."""
+    mc = cfg.get("monitor") or {}
+    base = _chollometro_base(cfg)
+    out = {"intereses_comprobados": 0}
+    with autocommit() as con:
+        if base and not _paused(con, "chollometro"):
+            for h in intereses.to_check(con, mc, int(mc.get("es_checks_per_run", 10))):
+                try:
+                    amazon_es.check_es(con, polite, base, cfg.get("es_check") or {}, h["asin"], h["title"], h["price"])
+                    out["intereses_comprobados"] += 1
+                except Blocked as e:
+                    _block("chollometro", e)
+                    break
+                except Exception as e:  # noqa: BLE001
+                    log(f"[{now()}] Radar · comprobar «{h['title'][:40]}»: {type(e).__name__}: {e}", flush=True)
+        out["intereses_avisos"] = intereses.notify_new(con, _send_interest, int(mc.get("max_alerts_per_run", 3)), mc)
+    return out
+
+
 def _monitor(con, cfg, polite, get_fetcher, log):
     """Busca los intereses a los que les toca (pocos por vuelta)."""
     mc = cfg.get("monitor") or {}
     if _paused(con, "amazon_es"):
         return {"searched": 0, "skipped": "amazon.es en pausa"}
-    todo = intereses.due(con, float(mc.get("every_hours", 6)), int(mc.get("max_per_run", 4)))
+    todo = intereses.due(con, float(mc.get("every_hours", 2)), int(mc.get("max_per_run", 6)))
     if not todo:
         return {"searched": 0}
     fetcher = get_fetcher()
@@ -329,7 +352,7 @@ def _monitor(con, cfg, polite, get_fetcher, log):
                         (now(), f"{type(e).__name__}: {e}"[:200], it["id"]))
             continue
         out["searched"] += 1
-        out["found"] += st["amazon"] + st["chollometro"]
+        out["found"] += sum(st.values())
     return out
 
 
@@ -356,11 +379,33 @@ def discover_view():
 
 
 def discover_act(asin, action):
+    if action == "vigilar" and vuelve.is_url(asin):
+        return _watch_shop(asin)
     with session() as con:
         r = amazon_es.act(con, asin, action)
     if action == "vigilar":
         candidatos.act(r["product_id"], "vigilar")
     return r
+
+
+def _watch_shop(url):
+    """«Vigilar» un producto de otra tienda: un vigilante de producto normal con su URL."""
+    import json
+    from productos.catalogo import shop_of
+    t = now()
+    with session() as con:
+        it = con.execute("SELECT * FROM amz_items WHERE asin = ?", (url,)).fetchone()
+        if not it:
+            raise ValueError("Ese producto ya no está")
+        pid = it["product_id"]
+        if not pid or not con.execute("SELECT 1 FROM products WHERE id = ?", (pid,)).fetchone():
+            pid = con.execute("INSERT INTO products (title, image_url, status, created_at, updated_at) "
+                              "VALUES (?, ?, 'vigilando', ?, ?)", (it["title"] or url, it["image_url"], t, t)).lastrowid
+            con.execute("INSERT INTO listings (product_id, key, shop, url, extraction_method, active, options_json, "
+                        "created_at) VALUES (?, ?, ?, ?, 'auto', 1, ?, ?)",
+                        (pid, f"p{pid}", shop_of(url), url, json.dumps({"notify_min": True, "notify_stock": True}), t))
+        con.execute("UPDATE amz_items SET status = 'vigilando', product_id = ? WHERE asin = ?", (pid, url))
+    return {"ok": True, "status": "vigilando", "product_id": pid}
 
 
 def discover_recheck(asin):
@@ -392,7 +437,12 @@ def _search_client(cfg):
 
 def monitor_view():
     with autocommit() as con:
-        return {"interests": intereses.listing(con)}
+        out = intereses.listing(con)
+    can = {v.get("name") for v in tiendas.shops(ajustes.load()).values() if v.get("watch")}
+    for i in out:
+        for h in i["hits"]:
+            h["can_watch"] = h["kind"] != "tienda" or h["merchant"] in can
+    return {"interests": out}
 
 
 def monitor_act(b):
@@ -410,6 +460,11 @@ def monitor_watch(iid, kind, ref):
         if not h:
             raise ValueError("Ese resultado ya no está")
         h = dict(h)
+    if kind == "tienda":
+        shop = next((v for v in tiendas.shops(ajustes.load()).values() if (v.get("name") or "") == h["merchant"]), {})
+        if not shop.get("watch"):
+            raise ValueError(f"La página de producto de {h['merchant']} no deja leer el precio: no lo puedo vigilar")
+        return _watch_shop(ref)
     asin = h["asin"] or (ref if kind == "amazon" else None)
     if not asin and h["merchant"] and "amazon" not in h["merchant"].lower():
         raise ValueError(f"Este chollo es de {h['merchant']}, no de Amazon: no lo puedo vigilar en amazon.es")

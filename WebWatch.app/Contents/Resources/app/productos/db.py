@@ -297,6 +297,16 @@ MIGRATIONS = [
         last_at TEXT
     );
     """,
+    # 11 · la comprobación en Chollometro era floja (daba por libre lo ya publicado): lo «libre» se vuelve a buscar
+    """
+    UPDATE amz_items SET es_status = NULL, es_checked_at = NULL, es_url = NULL
+        WHERE es_manual = 0 AND es_status IN ('sin_chollo', 'pasado');
+    """,
+    # 12 · vuelve el chollo en otras tiendas: tienda del chollo (el producto va en `asin` como URL)
+    """
+    ALTER TABLE past_deals ADD COLUMN shop TEXT;        -- 'amazon' o la clave de comeback.shops
+    ALTER TABLE past_deals ADD COLUMN merchant TEXT;    -- nombre de la tienda en Chollometro
+    """,
 ]
 
 

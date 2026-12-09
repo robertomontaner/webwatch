@@ -268,7 +268,8 @@ def nota(sigs, info, it, sig):
 def listing(con, acfg, statuses=("nuevo",), limit=400, days=3):
     sig = acfg.get("signals") or {}
     q = ",".join("?" * len(statuses))
-    rows = con.execute(f"SELECT * FROM amz_items WHERE status IN ({q}) AND last_seen >= datetime('now', 'localtime', ?) "
+    rows = con.execute(f"SELECT * FROM amz_items WHERE status IN ({q}) AND asin NOT LIKE 'http%' "  # solo Amazon
+                       "AND last_seen >= datetime('now', 'localtime', ?) "
                        "ORDER BY last_seen DESC LIMIT 800", (*statuses, f"-{days} days")).fetchall()
     reads = {r["key"]: r["reads"] for r in con.execute("SELECT key, reads FROM amz_lists")}
     hist = _history(con, [r["asin"] for r in rows])
@@ -355,11 +356,12 @@ def notify_new(con, items, acfg, send, need_check=True):
 
 # ---------------------------------------------------------------- Chollometro y respuestas
 def check_es(con, polite, base, es_cfg, asin, title, price=None):
-    """¿Está ya en Chollometro? Tres pasos, del más barato al más seguro:
+    """¿Está ya en Chollometro? Del paso más barato al más seguro:
     1. lo que WebWatch ya ha leído de Chollometro con ese mismo ASIN (sin red);
-    2. búsqueda por título (marca y modelo), con una segunda más corta si la primera no trae nada;
-    3. de los chollos vivos de Amazon que se parecen o tienen un precio parecido, se sigue el enlace de unos
-       pocos: si llevan al mismo ASIN, está publicado seguro aunque el título sea distinto."""
+    2. hasta tres búsquedas, de la más concreta a la más abierta (los títulos de Amazon llevan cifras que dejan
+       la búsqueda sin resultados), quitando el relleno que Chollometro devuelve cuando no encuentra nada;
+    3. un chollo vivo cuenta si el título se parece, o si es de Amazon y lleva la misma marca y modelo (otro color);
+    4. y, de los vivos de Amazon que quedan en duda, se sigue el enlace de unos pocos: mismo ASIN = publicado."""
     from productos import chollometro, pepper, vuelve
     r = con.execute("SELECT es_manual, es_status, price FROM amz_items WHERE asin = ?", (asin,)).fetchone()
     if r and r["es_manual"]:
@@ -371,34 +373,41 @@ def check_es(con, polite, base, es_cfg, asin, title, price=None):
         con.execute("UPDATE amz_items SET es_status = 'activo', es_checked_at = ?, es_url = ? WHERE asin = ?",
                     (now(), local if isinstance(local, str) else None, asin))
         return "activo"
-    q = chollometro.query_for(title)
-    if not q:
+    qs = chollometro.queries_for(title)[:int(es_cfg.get("max_queries", 3))]
+    if not qs:
         return None
-    results = chollometro.search_raw(polite, base, q)
-    short = chollometro.query_for(title, max_words=3)
-    if not results and short and short != q:
-        results = chollometro.search_raw(polite, base, short)
     min_s = float(es_cfg.get("min_score", 0.6))
-    for f in results:
-        f["score"] = chollometro.score(title, f["title"])
-    matches = [f for f in results if f["score"] >= min_s]
-    st = chollometro.status_of(matches, days)
-    act = next((m["url"] for m in sorted(matches, key=lambda m: m["published_at"] or "", reverse=True)
-                if not m["expired"]), None)
+    if not chollometro.has_brand(title):  # sin marca («Auriculares Bluetooth 5.3…») el parecido engaña: casi exacto
+        min_s = max(min_s, float(es_cfg.get("min_score_generic", 0.9)))
+    limit = (datetime.now() - timedelta(days=days)).strftime(FMT)
+    live = lambda f: not f["expired"] and (f["published_at"] or "") >= limit  # noqa: E731
+    found, st, act = {}, "sin_chollo", None
+    for q in qs:
+        for f in chollometro.relevant(title, chollometro.search_raw(polite, base, q)):
+            f["score"] = chollometro.score(title, f["title"])
+            found.setdefault(str(f["thread_id"]), f)
+        # parecido de título solo vale dentro de la misma tienda (entre tiendas confunde marcas: «pilas Hama» con
+        # «pilas Amazon Basics»); de otra tienda cuenta si es la misma marca y modelo
+        hits = sorted((f for f in found.values() if live(f) and (
+            chollometro.same_model(title, f["title"]) or (vuelve.same_shop(f, asin) and f["score"] >= min_s))),
+            key=lambda f: f["published_at"] or "", reverse=True)
+        if hits:
+            st, act = "activo", hits[0]["url"]
+            break
     if st != "activo":
-        limit = (datetime.now() - timedelta(days=days)).strftime(FMT)
         near = float(es_cfg.get("price_near", 0.15))
 
-        def maybe(f):
-            if f["expired"] or (f["published_at"] or "") < limit or f in matches or not vuelve._is_amazon(f):
-                return False
-            close = bool(price and f.get("price") and abs(f["price"] - price) <= price * near)
-            return close or f["score"] >= float(es_cfg.get("exact_min_score", 0.3))
-        for f in [f for f in results if maybe(f)][:int(es_cfg.get("exact_checks", 3))]:
+        def gap(f):
+            return abs(f["price"] - price) / price if price and f.get("price") else 9
+        doubt = sorted((f for f in found.values() if live(f) and vuelve.same_shop(f, asin) and (
+            gap(f) <= near or f["score"] >= float(es_cfg.get("exact_min_score", 0.3)))), key=gap)
+        for f in doubt[:int(es_cfg.get("exact_checks", 3))]:
             rr = polite.get(f"{base.rstrip('/')}/visit/threadmain/{f['thread_id']}", allow_redirects=False)
-            if pepper.asin_from_url(pepper.shop_url_from_redirect(rr.headers.get("Location"))) == asin:
+            if vuelve.key_from_redirect(rr.headers.get("Location"), asin) == asin:
                 st, act = "activo", f["url"]
                 break
+    if st != "activo" and any(f["score"] >= min_s for f in found.values()):
+        st = "pasado"
     con.execute("UPDATE amz_items SET es_status = ?, es_checked_at = ?, es_url = ? WHERE asin = ?",
                 (st, now(), act if st == "activo" else None, asin))
     return st

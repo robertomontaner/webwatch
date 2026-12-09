@@ -91,6 +91,7 @@ es_check:
   min_score: 0.6            # parecido mínimo del título (0-1) para contar como el mismo producto
   target_min_score: 0.8     # parecido mínimo para usar su precio como objetivo
   active_days: 30           # un chollo no caducado de hace menos de esto cuenta como «activo»
+  max_queries: 3            # búsquedas por producto, de la más concreta a la más abierta
   exact_checks: 3           # chollos vivos parecidos a los que se les sigue el enlace: mismo producto = publicado seguro
   exact_min_score: 0.3      # parecido mínimo para seguir el enlace (o precio parecido)
   price_near: 0.15          # «precio parecido»: ±15 %
@@ -121,6 +122,7 @@ amazon:
     hogar_limpieza: [kitchen]
     coche: [automotive]
   list_kinds: [mas_vendidos]
+  es_recheck_hours: 6          # lo «libre» se vuelve a buscar cada 6 horas (alguien puede publicarlo entretanto)
   es_check_per_run: 6          # las bajadas sin comprobar se buscan en Chollometro en cada vuelta
   signals:
     drop_trusted: 0.25         # «📉 Bajada»: 25 % o más bajo su precio mediano o el más bajo (el «recomendado» no vale)
@@ -133,18 +135,32 @@ amazon:
     min_rating: 4.0            # fuera los productos con peor nota…
     min_reviews: 50            # …o sin opiniones (genéricos sin historia)
   notify:
-    enabled: true              # aviso de errores de precio claros
+    enabled: false             # aviso de errores de precio claros (apagado: Descubrir no molesta)
     max_per_run: 5
     again_drop: 0.1            # se vuelve a avisar del mismo producto si baja otro 10 %
 
-# 🎯 Monitorizar: tus intereses (lo que buscas en esa pestaña). Se buscan en amazon.es y Chollometro.
+# 🎯 Monitorizar: tus intereses (lo que buscas en esa pestaña). Se buscan en amazon.es, Chollometro y las tiendas
+# de «shops». Cada resultado se comprueba en Chollometro (libre o ya publicado).
 monitor:
   enabled: true
   check_minutes: 30           # cada cuánto se mira si a algún interés le toca
-  every_hours: 6              # cada interés se vuelve a buscar cada 6 horas
-  max_per_run: 4              # intereses como mucho por vuelta (cada uno, una página de Amazon)
+  every_hours: 2              # cada interés se vuelve a buscar cada 2 horas
+  max_per_run: 6              # intereses como mucho por vuelta (cada uno, una página de Amazon y una por tienda)
   top_results: 20             # primeros resultados de Amazon que se miran
-  max_alerts_per_run: 5
+  shop_results: 8             # y de cada una de las otras tiendas
+  es_checks_per_run: 10       # resultados que se comprueban en Chollometro por vuelta (lo importante, primero)
+  es_recheck_hours: 6         # y cada cuánto se vuelve a comprobar cada uno
+  telegram_drop: 0.15         # Telegram solo si baja esto respecto al mínimo visto (y no está ya publicado)…
+  max_alerts_per_run: 3       # …o si entra por debajo de tu precio máximo. Lo demás se ve en el panel.
+  # Tiendas con buscador que se deja leer. {q} es la búsqueda. watch: su página de producto da el precio (se
+  # puede «Vigilar»). Para quitar una: enabled: false. (Carrefour, Fnac, Decathlon y Worten bloquean el buscador;
+  # El Corte Inglés lo carga aparte y no se puede leer.)
+  shops:
+    pccomponentes: {name: PcComponentes, search: "https://www.pccomponentes.com/search/?query={q}", parser: itemlist, watch: true}
+    mediamarkt: {name: MediaMarkt, search: "https://www.mediamarkt.es/es/search.html?query={q}", parser: itemlist}
+    miravia: {name: Miravia, search: "https://www.miravia.es/catalog/?q={q}", parser: miravia, watch: true}
+    lidl: {name: Lidl, search: "https://www.lidl.es/q/search?q={q}", parser: lidl, watch: true}
+    ikea: {name: IKEA, search: "https://sik.search.blue.cdtapps.com/es/es/search-result-page?q={q}&size=24&types=PRODUCT", parser: ikea}
 
 # 🔁 Vuelve el chollo: productos de Amazon que ya fueron chollo caliente en Chollometro. Se vigila su precio en
 # amazon.es y, cuando el chollo caducó y el precio vuelve, salen en «Publicables» (y te aviso).
@@ -154,18 +170,28 @@ comeback:
   min_temperature: 300        # grados mínimos del chollo pasado
   max_age_days: 400           # chollos de hace más de esto no cuentan
   tolerance: 0.03             # el precio de hoy puede ser hasta un 3 % más alto que el del chollo
-  pages_per_run: 2            # páginas de Chollometro por vuelta (30 chollos cada una)
+  pages_per_run: 3            # páginas de Chollometro por vuelta (30 chollos cada una)
   max_pages: 60               # hasta dónde se baja en la lista general de Amazon antes de volver a empezar
+  max_pages_shop: 15          # y en la lista de cada tienda de «shops»
   max_pages_query: 3          # y en cada búsqueda concreta (las de abajo y tus intereses)
-  resolves_per_run: 15        # chollos a los que se les saca el producto de Amazon por vuelta
+  resolves_per_run: 20        # chollos a los que se les saca el producto de Amazon por vuelta
   batch_size: 12              # productos por búsqueda de amazon.es (una petición da el precio de todos)
   batches_per_run: 2
   recheck_hours: 6            # cada producto se vuelve a mirar como mucho cada 6 horas
   es_checks_per_run: 8        # publicables que se buscan en Chollometro por vuelta
   es_recheck_hours: 6
-  notify: true                # aviso (escritorio y Telegram) de lo publicable; una vez por producto
+  notify: false               # aviso (escritorio y Telegram) de lo publicable; apagado: se ve en el panel
   max_alerts_per_run: 3
-  queries:                    # además de la lista general de Amazon y de tus intereses
+  shop_checks_per_run: 10     # precios de otras tiendas por vuelta (una página cada uno, sin navegador)
+  # Otras tiendas: solo las que dejan leer el precio de la página del producto. `host` es su dominio.
+  # Para quitar una: enabled: false. (MediaMarkt, AliExpress e IKEA no dan el precio; Fnac y Leroy Merlin bloquean.)
+  shops:
+    pccomponentes: {name: PcComponentes, host: pccomponentes.com}
+    carrefour: {name: Carrefour, host: carrefour.es}
+    elcorteingles: {name: El Corte Inglés, host: elcorteingles.es}
+    lidl: {name: Lidl, host: lidl.es}
+    miravia: {name: Miravia, host: miravia.es}
+  queries:                    # además de la lista general de Amazon, la de cada tienda y tus intereses
     - auriculares
     - ssd
     - monitor

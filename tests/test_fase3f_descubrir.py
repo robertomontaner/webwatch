@@ -168,7 +168,8 @@ def test_radar_lee_amazon_y_comprueba_en_chollometro(radar, data, ww):
     assert res["amazon:listas"] == {"mas_vendidos:electronics": 12}
     assert len(FakeAmazon.pages) == 2 and "discounts-widget" in FakeAmazon.pages[0]
     checked = res["discover_check"]["checked"]  # solo las bajadas se buscan en Chollometro
-    assert 0 < checked <= 3 and sum("chollometro.com/search" in u for u in FakePolite.calls) == checked
+    searches = sum("chollometro.com/search" in u for u in FakePolite.calls)
+    assert 0 < checked <= 3 and checked <= searches <= checked * 3  # hasta 3 búsquedas por producto
     view = ww.build_view()["radar"]["discover"]
     assert set(view) >= {"bajadas", "tendencias", "chollometro", "done"}
 
@@ -212,3 +213,16 @@ def test_marcar_ya_publicado_manda_sobre_la_busqueda(radar, data, ww):
     it = db(data).execute("SELECT es_status, es_manual FROM amz_items WHERE asin = 'B09B94956P'").fetchone()
     assert it["es_status"] is None and it["es_manual"] == 0
     assert ww.Handler.route(None, "/api/discover/recheck", {"asin": "B09B94956P"})["es_status"] == "sin_chollo"
+
+
+def test_busquedas_de_chollometro_sin_cifras_basura_ni_relleno(ww):
+    from productos import chollometro as ch
+    t = "Sony WH-CH530 Auriculares inalambricos Bluetooth - Negro | Ligeros, 10 min carga, 360 Reality Audio"
+    assert ch.model_token(t) == "ch530" and ch.queries_for(t)[1] == "sony ch530"
+    assert ch.model_token("PNY 64GB Elite C10 U1 microSDXC 8000mAh") is None  # medidas y siglas cortas no son modelo
+    relleno = [{"title": "Back Then para Playstation 5 y PC GRATIS"}, {"title": "-10€ en la app IKEA"}]
+    assert ch.relevant(t, relleno) == []  # lo que Chollometro devuelve cuando no encuentra nada
+    assert ch.relevant(t, relleno + [{"title": "Auriculares Bluetooth Sony WH-CH530 en TODOS los colores"}])
+    assert ch.same_model(t, "Sony WH-CH530 Auriculares inalambricos Bluetooth - Blanco")  # otro color: mismo chollo
+    assert not ch.same_model(t, "Sony WH-CH535 Auriculares de diadema")
+    assert ch.has_brand(t) and not ch.has_brand("Auriculares Bluetooth Inalambricos 5.3 con Sonido Hi-Fi")

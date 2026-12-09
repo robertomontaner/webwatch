@@ -54,6 +54,66 @@ def query_for(title, max_words=5):
     return " ".join(q[:max_words])
 
 
+# Primera palabra que no es una marca: el título empieza por el tipo de producto (artículos sin marca conocida)
+GENERIC = set("""auriculares cascos tablet ordenador portatil cargador cable funda altavoz altavoces teclado raton
+reloj smartwatch camara bateria powerbank lampara luz luces silla mesa mochila bolsa juego kit soporte adaptador
+iniciador arrancador aspiradora robot freidora cafetera ventilador calefactor manta almohada colchon zapatillas
+ultimo nuevo mini 2025 2026 2027""".split())
+
+
+def has_brand(title):
+    ws = tokens(title)
+    return bool(ws) and ws[0] not in GENERIC and not ws[0].isdigit()
+
+
+UNIT_RX = re.compile(r"\d+([.,]\d+)?(gb|tb|mb|mah|w|kw|hz|rpm|mm|cm|ml|kg|mp|fps|h|a|v|k|g|l|x|m|in|pcs|uds)")
+
+
+def model_token(title):
+    """La palabra de modelo: mezcla letras y números y no es una medida (ch530, c960, al400; no 64gb ni 8000mah)."""
+    for w in tokens(title)[1:]:
+        if len(w) >= 4 and any(c.isdigit() for c in w) and any(c.isalpha() for c in w) and not UNIT_RX.fullmatch(w):
+            return w
+    return None
+
+
+def queries_for(title):
+    """Búsquedas de la más concreta a la más abierta: la de siempre, marca + modelo, y las 3 y 2 primeras palabras.
+    Los títulos de Amazon van cargados de cifras («10 360») que, metidas en la búsqueda, no devuelven nada."""
+    ws = tokens(title)
+    if not ws:
+        return []
+    model = model_token(title)
+    cands = [query_for(title), f"{ws[0]} {model}" if model else None, " ".join(ws[:3]), " ".join(ws[:2])]
+    out = []
+    for q in cands:
+        if q and q not in out:
+            out.append(q)
+    return out
+
+
+def relevant(title, results):
+    """Quita el relleno: cuando no encuentra nada, Chollometro devuelve chollos populares que no tienen que ver.
+    Vale un resultado si lleva la marca, o dos de las primeras palabras del título."""
+    ws = tokens(title)
+    if not ws:
+        return []
+    brand, head = ws[0], set(ws[1:6])
+    out = []
+    for f in results:
+        other = set(tokens(f.get("title") or ""))
+        if brand in other or len(head & other) >= 2:
+            out.append(f)
+    return out
+
+
+def same_model(title, other_title):
+    """Misma marca y mismo modelo (aunque sea otro color o un título redactado de otra forma)."""
+    ws, model = tokens(title), model_token(title)
+    other = set(tokens(other_title or ""))
+    return bool(ws and model and ws[0] in other and model in other)
+
+
 def score(candidate_title, other_title):
     keys = key_tokens(candidate_title)
     if not keys:
