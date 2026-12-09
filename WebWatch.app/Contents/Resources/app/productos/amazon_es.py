@@ -354,17 +354,51 @@ def notify_new(con, items, acfg, send, need_check=True):
 
 
 # ---------------------------------------------------------------- Chollometro y respuestas
-def check_es(con, polite, base, es_cfg, asin, title):
-    from productos import chollometro
-    matches = chollometro.search_title(polite, base, title, es_cfg)
-    if matches is None:
-        return None
-    st = chollometro.status_of(matches, int(es_cfg.get("active_days", 30)))
-    act = next((m["url"] for m in sorted(matches, key=lambda m: m["published_at"] or "", reverse=True)
-                if not m["expired"]), None)
-    r = con.execute("SELECT es_manual, es_status FROM amz_items WHERE asin = ?", (asin,)).fetchone()
+def check_es(con, polite, base, es_cfg, asin, title, price=None):
+    """¿Está ya en Chollometro? Tres pasos, del más barato al más seguro:
+    1. lo que WebWatch ya ha leído de Chollometro con ese mismo ASIN (sin red);
+    2. búsqueda por título (marca y modelo), con una segunda más corta si la primera no trae nada;
+    3. de los chollos vivos de Amazon que se parecen o tienen un precio parecido, se sigue el enlace de unos
+       pocos: si llevan al mismo ASIN, está publicado seguro aunque el título sea distinto."""
+    from productos import chollometro, pepper, vuelve
+    r = con.execute("SELECT es_manual, es_status, price FROM amz_items WHERE asin = ?", (asin,)).fetchone()
     if r and r["es_manual"]:
         return r["es_status"]  # lo marcaste tú: manda sobre la búsqueda automática
+    price = price or (r["price"] if r else None)
+    days = int(es_cfg.get("active_days", 30))
+    local = vuelve.local_active(con, asin, days)
+    if local:
+        con.execute("UPDATE amz_items SET es_status = 'activo', es_checked_at = ?, es_url = ? WHERE asin = ?",
+                    (now(), local if isinstance(local, str) else None, asin))
+        return "activo"
+    q = chollometro.query_for(title)
+    if not q:
+        return None
+    results = chollometro.search_raw(polite, base, q)
+    short = chollometro.query_for(title, max_words=3)
+    if not results and short and short != q:
+        results = chollometro.search_raw(polite, base, short)
+    min_s = float(es_cfg.get("min_score", 0.6))
+    for f in results:
+        f["score"] = chollometro.score(title, f["title"])
+    matches = [f for f in results if f["score"] >= min_s]
+    st = chollometro.status_of(matches, days)
+    act = next((m["url"] for m in sorted(matches, key=lambda m: m["published_at"] or "", reverse=True)
+                if not m["expired"]), None)
+    if st != "activo":
+        limit = (datetime.now() - timedelta(days=days)).strftime(FMT)
+        near = float(es_cfg.get("price_near", 0.15))
+
+        def maybe(f):
+            if f["expired"] or (f["published_at"] or "") < limit or f in matches or not vuelve._is_amazon(f):
+                return False
+            close = bool(price and f.get("price") and abs(f["price"] - price) <= price * near)
+            return close or f["score"] >= float(es_cfg.get("exact_min_score", 0.3))
+        for f in [f for f in results if maybe(f)][:int(es_cfg.get("exact_checks", 3))]:
+            rr = polite.get(f"{base.rstrip('/')}/visit/threadmain/{f['thread_id']}", allow_redirects=False)
+            if pepper.asin_from_url(pepper.shop_url_from_redirect(rr.headers.get("Location"))) == asin:
+                st, act = "activo", f["url"]
+                break
     con.execute("UPDATE amz_items SET es_status = ?, es_checked_at = ?, es_url = ? WHERE asin = ?",
                 (st, now(), act if st == "activo" else None, asin))
     return st
@@ -382,7 +416,7 @@ def check_top(con, polite, base, es_cfg, items, n, min_nota=30, recheck_days=2, 
             break
         if (it["nota"] < min_nota and it not in first) or (it["es_checked_at"] and it["es_checked_at"] > old):
             continue
-        st = check_es(con, polite, base, es_cfg, it["asin"], it["title"])
+        st = check_es(con, polite, base, es_cfg, it["asin"], it["title"], it.get("price"))
         it["es_status"] = st
         stats["checked"] += 1
         stats[st] = stats.get(st, 0) + 1

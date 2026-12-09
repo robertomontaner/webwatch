@@ -91,6 +91,9 @@ es_check:
   min_score: 0.6            # parecido mínimo del título (0-1) para contar como el mismo producto
   target_min_score: 0.8     # parecido mínimo para usar su precio como objetivo
   active_days: 30           # un chollo no caducado de hace menos de esto cuenta como «activo»
+  exact_checks: 3           # chollos vivos parecidos a los que se les sigue el enlace: mismo producto = publicado seguro
+  exact_min_score: 0.3      # parecido mínimo para seguir el enlace (o precio parecido)
+  price_near: 0.15          # «precio parecido»: ±15 %
 
 # Cómo se descubrió cada candidato (filtro «Método» del panel)
 methods:
@@ -142,6 +145,41 @@ monitor:
   max_per_run: 4              # intereses como mucho por vuelta (cada uno, una página de Amazon)
   top_results: 20             # primeros resultados de Amazon que se miran
   max_alerts_per_run: 5
+
+# 🔁 Vuelve el chollo: productos de Amazon que ya fueron chollo caliente en Chollometro. Se vigila su precio en
+# amazon.es y, cuando el chollo caducó y el precio vuelve, salen en «Publicables» (y te aviso).
+comeback:
+  enabled: true
+  check_minutes: 30           # cada vuelta: unas páginas de chollos pasados y unos lotes de precios
+  min_temperature: 300        # grados mínimos del chollo pasado
+  max_age_days: 400           # chollos de hace más de esto no cuentan
+  tolerance: 0.03             # el precio de hoy puede ser hasta un 3 % más alto que el del chollo
+  pages_per_run: 2            # páginas de Chollometro por vuelta (30 chollos cada una)
+  max_pages: 60               # hasta dónde se baja en la lista general de Amazon antes de volver a empezar
+  max_pages_query: 3          # y en cada búsqueda concreta (las de abajo y tus intereses)
+  resolves_per_run: 15        # chollos a los que se les saca el producto de Amazon por vuelta
+  batch_size: 12              # productos por búsqueda de amazon.es (una petición da el precio de todos)
+  batches_per_run: 2
+  recheck_hours: 6            # cada producto se vuelve a mirar como mucho cada 6 horas
+  es_checks_per_run: 8        # publicables que se buscan en Chollometro por vuelta
+  es_recheck_hours: 6
+  notify: true                # aviso (escritorio y Telegram) de lo publicable; una vez por producto
+  max_alerts_per_run: 3
+  queries:                    # además de la lista general de Amazon y de tus intereses
+    - auriculares
+    - ssd
+    - monitor
+    - portátil
+    - robot aspirador
+    - freidora de aire
+    - smartwatch
+    - tablet
+    - cargador
+    - altavoz bluetooth
+    - televisor
+    - cafetera
+    - lego
+    - herramientas
 
 # ✨ Descubrir · Chollometro: lo que arrasa (temperatura mínima, últimas 48 horas)
 discover:

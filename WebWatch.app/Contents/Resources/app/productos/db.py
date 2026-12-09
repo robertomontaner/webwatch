@@ -267,6 +267,36 @@ MIGRATIONS = [
     ALTER TABLE amz_items ADD COLUMN es_manual INTEGER NOT NULL DEFAULT 0;  -- «ya publicado» marcado a mano
     UPDATE interest_hits SET asin = ref WHERE kind = 'amazon';
     """,
+    # 10 · 🔁 vuelve el chollo: chollos pasados de Chollometro (de Amazon) y el precio de hoy de sus productos
+    """
+    CREATE TABLE past_deals (
+        thread_id TEXT PRIMARY KEY,
+        title TEXT,
+        url TEXT,
+        image_url TEXT,
+        price REAL,
+        next_best_price REAL,
+        temperature REAL,
+        published_at TEXT,
+        expired INTEGER NOT NULL DEFAULT 0,
+        query TEXT,                                  -- búsqueda con la que se encontró («amazon» o un interés)
+        asin TEXT,
+        resolved INTEGER NOT NULL DEFAULT 0,         -- 1: ya se siguió el enlace para sacar el ASIN
+        found_at TEXT NOT NULL,
+        seen_at TEXT NOT NULL
+    );
+    CREATE INDEX past_deals_asin ON past_deals (asin);
+    CREATE TABLE past_prices (
+        asin TEXT PRIMARY KEY,
+        price REAL,                                  -- NULL: amazon.es no lo devolvió (agotado o retirado)
+        checked_at TEXT NOT NULL
+    );
+    CREATE TABLE harvest (
+        query TEXT PRIMARY KEY,
+        page INTEGER NOT NULL DEFAULT 0,             -- última página leída (vuelve a 0 al llegar al final)
+        last_at TEXT
+    );
+    """,
 ]
 
 

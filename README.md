@@ -1,4 +1,4 @@
-# 👁 WebWatch 3.8 para Mac
+# 👁 WebWatch 3.9 para Mac
 
 Vigila páginas web y te avisa cuando cambian: el estado de la obra de tu piso, ofertas en Amazon o AliExpress, stock... Funciona **sin IA**: solo aplica las reglas que tú le pones. Todo se queda en tu Mac.
 
@@ -62,18 +62,29 @@ Con el Mac dormido no puede revisar.
 
 Todo está en `~/Library/Application Support/WebWatch/`. Para abrir esa carpeta: Ajustes → Abrir carpeta.
 
-## Productos: Descubrir y Monitorizar
+## Descubrir (chollos que puedes publicar) y Monitorizar
 
-En **Productos** hay dos funciones y tu lista de lo que vigilas:
+**Productos** es solo lo que ya vigilas. **Descubrir** tiene su propia sección en la barra lateral, con dos pestañas: ✨ Descubrir y 🎯 Monitorizar.
+
+### 🥇 Publicables ahora (lo primero de Descubrir)
+
+Lo que puedes subir tú a Chollometro, no lo que ya está:
+
+- **🔁 Vuelve el chollo:** WebWatch recoge los chollos de Amazon más calientes del último año en Chollometro (caducados incluidos) y vigila el precio de esos productos en amazon.es. Cuando el chollo caducó, no hay otro activo y el precio de hoy es igual o menor, sale aquí y te avisa (escritorio y Telegram, una vez por producto).
+- **Cómo lo hace sin machacar a nadie:** cada media hora lee 2 páginas de chollos pasados y saca el producto de unos 15; los precios se miran por lotes (una sola búsqueda de amazon.es da el de 12 productos). La lista de productos vigilados crece sola; también entran los chollos pasados de tus intereses.
+- **Bajadas libres:** las bajadas de las Ofertas de Amazon ya buscadas en Chollometro y sin chollo activo.
+- **Comprobación en Chollometro más segura:** primero lo que WebWatch ya ha leído de Chollometro con ese mismo producto; luego busca por marca y modelo; y de los chollos vivos parecidos (o de precio parecido) sigue el enlace: si llevan al mismo producto de Amazon, está publicado seguro aunque el título sea otro.
+- **🤖 Prompt:** copia las instrucciones para un agente con tu Chrome (Claude, ChatGPT…): comprueba el precio en la tienda, mira que no esté ya en Chollometro y lo publica con tu cuenta; si algo no cuadra, para y te pregunta. WebWatch no publica nada por sí mismo.
+- Se ajusta en `radar.yaml`, apartado `comeback` (grados mínimos, búsquedas, cuántos precios por vuelta). Para no recibir avisos: `comeback.notify: false`.
 
 ### ✨ Descubrir (lo busca la app sola)
 
-- **📉 Bajadas en amazon.es:** cada hora lee las **Ofertas** de tus departamentos (Electrónica, Informática, Hogar y cocina, Coche y moto) y apunta el precio de cada producto. Solo salen las bajadas de verdad: más barato que nunca según el historial de WebWatch, o un 25 % menos que su precio mediano. Y solo con buenas opiniones (4★ o más y 50 opiniones o más).
+- **📉 Otras bajadas en amazon.es** (ya publicadas o sin comprobar)**:** cada hora lee las **Ofertas** de tus departamentos (Electrónica, Informática, Hogar y cocina, Coche y moto) y apunta el precio de cada producto. Solo salen las bajadas de verdad: más barato que nunca según el historial de WebWatch, o un 25 % menos que su precio mediano. Y solo con buenas opiniones (4★ o más y 50 opiniones o más).
 - **🔥 Arrasa en Chollometro:** chollos de más de 300° de las últimas 48 horas.
 - **📈 Sube en ventas en amazon.es:** cada 3 horas lee **Más vendidos**; salen los productos que ganan puestos o entran en el top 20.
 - **Aviso al momento** (escritorio y Telegram): solo un 💥 *posible error de precio* (la mitad de su precio mediano, o un 70 % menos que el recomendado) con buenas opiniones y sin chollo activo en Chollometro.
 - Botones: *Vigilar* (pasa a Vigilando) y *No me interesa*.
-- **🔗 Enlace y 🤖 Prompt** en cada producto (también en los chollos de Chollometro): copian el enlace, o un prompt con sus datos (título, precio, referencia, opiniones) para que tu IA te dé título, precio y descripción listos para subir el chollo a Chollometro.
+- **🔗 Enlace y 🤖 Prompt** en cada producto (también en los chollos de Chollometro): copian el enlace, o las instrucciones para que un agente con tu Chrome compruebe el chollo y lo publique en Chollometro.
 - **«ya está publicado»:** si la búsqueda en Chollometro no lo encontró pero ya está, márcalo; manda sobre la comprobación automática y no te avisa de él. «deshacer» quita la marca.
 - **Filtros a la izquierda:** qué (bajadas, Chollometro, sube en ventas), tipo de producto, precio y estado en Chollometro, con el número de cada uno, y ordenar por precio o bajada.
 

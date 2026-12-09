@@ -71,7 +71,14 @@ EOF
 then echo "   ${G}✓${N} ventana con fondo y flecha"
 else echo "   ${Y}!${N} No pude colocar los iconos (permiso del Finder). El .dmg funciona igual, sin fondo."; fi
 sync; sleep 1
-hdiutil detach "/Volumes/$VOL" -quiet
+# El Finder o Spotlight a veces siguen con el disco abierto («Resource busy», código 16): se reintenta
+# unas veces y, al final, se fuerza.
+for i in 1 2 3 4 5; do
+  hdiutil detach "/Volumes/$VOL" -quiet && break
+  [ "$i" = 5 ] && { hdiutil detach "/Volumes/$VOL" -force -quiet; break; }
+  echo "   ${Y}!${N} El disco sigue ocupado; reintento en $((i * 2)) s"
+  sleep $((i * 2))
+done
 
 echo "${B}3) Comprimiendo${N}"
 rm -f "$OUT"

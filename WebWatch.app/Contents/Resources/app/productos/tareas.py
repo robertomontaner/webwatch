@@ -15,7 +15,7 @@ from datetime import datetime, timedelta
 
 from nucleo.base import DATA, now
 from nucleo.fetch import Blocked, Polite
-from productos import ajustes, amazon_es, candidatos, fx, intereses, objetivos, pepper
+from productos import ajustes, amazon_es, candidatos, fx, intereses, objetivos, pepper, vuelve
 from productos.db import autocommit, session
 
 LOCK = DATA / ".radar.lock"
@@ -32,6 +32,9 @@ def _jobs(cfg):
     mc = cfg.get("monitor") or {}
     if mc.get("enabled", True):
         out.append(("intereses", float(mc.get("check_minutes", 30)) * 60, "amazon_es", "monitor"))
+    cb = cfg.get("comeback") or {}
+    if cb.get("enabled", True):
+        out.append(("vuelve", float(cb.get("check_minutes", 30)) * 60, "amazon_es", "comeback"))
     pep = cfg.get("pepper", {})
     if not pep.get("enabled", True):
         return out
@@ -91,6 +94,10 @@ def _notify_pause(source, msg, until):
 
 def _send_discover(text):
     _notify("WebWatch · 💥 Error de precio", text)
+
+
+def _send_comeback(text):
+    _notify("WebWatch · 🔁 Vuelve el chollo", text)
 
 
 def _send_interest(text):
@@ -170,13 +177,13 @@ def run_due(force=None, log=print):
         polite = Polite(pause=tuple(pep.get("pause_seconds", (2, 5))))
         table = fx.rates(cfg.get("fx_fallback"))
         budget = [int(pep.get("max_resolves_per_run", 15))]
-        read_any = amazon_read = monitored = False
+        read_any = amazon_read = monitored = comeback = False
         for name, every, source, kind in due:
             started = time.time()
             ok, err = True, None
             try:
                 with autocommit() as con:
-                    if source and kind != "monitor" and _paused(con, source):
+                    if source and kind not in ("monitor", "comeback") and _paused(con, source):
                         summary[name] = "en pausa"
                         continue
                     if kind == "read":
@@ -194,6 +201,9 @@ def run_due(force=None, log=print):
                         summary[name] = _monitor(con, cfg, polite, lambda: fetcher or _browser(), log)
                         fetcher = summary[name].pop("_fetcher", fetcher)
                         monitored = monitored or bool(summary[name].get("searched"))
+                    elif kind == "comeback":
+                        summary[name], fetcher = _comeback(con, cfg, polite, fetcher)
+                        comeback = True
                     elif kind == "refresh":
                         sites = [s for s in (pep.get("sites") or {}) if not _paused(con, s)]
                         summary[name] = {"refreshed": pepper.refresh_temperatures(con, polite, cfg, sites)} if sites else {}
@@ -219,6 +229,8 @@ def run_due(force=None, log=print):
             fetcher = None
         if amazon_read:
             summary.update(_discover_step(cfg, polite, log))
+        if comeback:
+            summary.update(_comeback_step(cfg, polite, log))
         if monitored:
             with session() as con:
                 summary["intereses_avisos"] = intereses.notify_new(
@@ -232,6 +244,61 @@ def run_due(force=None, log=print):
             fetcher.close()
         fcntl.flock(lock, fcntl.LOCK_UN)
         lock.close()
+
+
+def _chollometro_base(cfg):
+    return (((cfg.get("pepper") or {}).get("sites") or {}).get("chollometro") or {}).get("base") \
+        or "https://www.chollometro.com"
+
+
+def _comeback(con, cfg, polite, fetcher):
+    """🔁 Vuelve el chollo: cosecha chollos pasados de Chollometro y mira el precio de sus productos en amazon.es."""
+    st = {}
+    if _paused(con, "chollometro"):
+        st["harvest"] = "Chollometro en pausa"
+    else:
+        try:
+            st.update(vuelve.harvest(con, polite, _chollometro_base(cfg), cfg))
+        except Blocked as e:
+            _block("chollometro", e)
+            st["harvest"] = f"bloqueo: {e}"
+    if _paused(con, "amazon_es"):
+        st["prices"] = "amazon.es en pausa"
+    elif vuelve.due_asins(con, cfg, 1):
+        fetcher = fetcher or _browser()
+        lo, hi = (cfg.get("amazon") or {}).get("pause_seconds", (5, 10))
+        st.update(vuelve.check_prices(con, fetcher, cfg, lambda: time.sleep(random.uniform(lo, hi))))
+    return st, fetcher
+
+
+def _comeback_step(cfg, polite, log):
+    """Lo que vuelve a precio de chollo se busca en Chollometro (por si ya lo publicó alguien) y se avisa de lo libre."""
+    out = {}
+    cc, ec = cfg.get("comeback") or {}, cfg.get("es_check") or {}
+    try:
+        with autocommit() as con:
+            items = vuelve.listing(con, cfg)
+            if not _paused(con, "chollometro"):
+                old = (datetime.now() - timedelta(hours=float(cc.get("es_recheck_hours", 6)))).strftime(FMT)
+                n = 0
+                for it in items:
+                    if n >= int(cc.get("es_checks_per_run", 8)):
+                        break
+                    if it["es_manual"] or (it["es_checked_at"] and it["es_checked_at"] > old):
+                        continue
+                    it["es_status"] = amazon_es.check_es(con, polite, _chollometro_base(cfg), ec, it["asin"],
+                                                         it["title"], it["price"])
+                    n += 1
+                out["vuelve_comprobados"] = n
+            out["vuelve_publicables"] = sum(1 for it in items if it["es_status"] in ("sin_chollo", "pasado"))
+            out["vuelve_avisos"] = vuelve.notify_new(con, items, cfg, _send_comeback)
+    except Blocked as e:
+        _block("chollometro", e)
+        out["vuelve"] = f"bloqueo: {e}"
+    except Exception as e:  # noqa: BLE001
+        out["vuelve"] = f"error: {type(e).__name__}: {e}"[:300]
+    log(f"[{now()}] Radar · vuelve el chollo: {out}", flush=True)
+    return out
 
 
 def _monitor(con, cfg, polite, get_fetcher, log):
@@ -275,12 +342,15 @@ def discover_view():
         items = amazon_es.listing(con, ac)
         sec = amazon_es.sections(items, ac)
         done = amazon_es.listing(con, ac, statuses=("vigilando", "descartado"), limit=100, days=30)
+        back, back_stats = vuelve.listing(con, cfg), vuelve.stats(con, cfg)
     hot = int(((cfg.get("discover") or {}).get("chollometro_min_temperature")) or 300)
     limit = (datetime.now() - timedelta(hours=48)).strftime(FMT)
     cands = candidatos.listing(sources={"chollometro"}, limit=300)
     sec["chollometro"] = sorted([c for c in cands if c["max_temp"] >= hot and (c["last_seen"] or "") >= limit],
                                 key=lambda c: -c["max_temp"])[:20]
     sec["done"] = done
+    sec["vuelve"] = back
+    sec["vuelve_stats"] = back_stats
     sec["enabled"] = bool(ac.get("enabled", True))
     return sec
 

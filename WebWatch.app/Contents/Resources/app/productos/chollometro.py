@@ -110,6 +110,13 @@ def status_of(matches, active_days=30):
     return "pasado"
 
 
+def search_raw(polite, base, q):
+    """Todos los resultados de una búsqueda en Chollometro, sin filtrar."""
+    r = polite.get(f"{base.rstrip('/')}/search?q={quote_plus(q)}")
+    r.raise_for_status()
+    return parse_results(r.text)
+
+
 def search_title(polite, base, title, cfg):
     """Chollos de Chollometro que parecen el mismo producto (con su parecido). None si el título no da búsqueda."""
     q = query_for(title)
